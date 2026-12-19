@@ -57,8 +57,8 @@ export const REWIND_CAPACITY_SEC = 5.0;
 export const DEFAULT_ARRIVAL_STEP = 630; // exact t = 5.25 s (630 / 120)
 export const DEFAULT_BEACH_SEED = 7n;
 
-export const MAX_FOOTPRINTS = 64;
-export const MAX_RIPPLES = 12;
+export const MAX_FOOTPRINTS = 128;
+export const MAX_RIPPLES = 64;
 
 export const LIGHTING_ORDER: readonly LightingPreset[] = [
   "noon",

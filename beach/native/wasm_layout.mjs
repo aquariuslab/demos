@@ -76,8 +76,13 @@ for(const adj of ['i - 1','i + 1','i - BR_LAT_NX','i + BR_LAT_NX']){
 const startBed='static void br_lat_init(BrLattice *H, const BrWorldState *ws, float t, int warm) {'
 replaceOnce(startBed,startBed+'\n    ss_rise_bound=0x7fffffff;')
 // The immutable arrival retains its original sixteen-entry format.
-// A live visit has room for 64 independently washed contacts.
-replaceOnce('#define BR_MAX_FOOTPRINTS   16u','#define BR_MAX_FOOTPRINTS   64u')
+// A live visit has room for 128 independently washed contacts and 64 ripples.
+replaceOnce('#define BR_MAX_FOOTPRINTS   16u','#define BR_MAX_FOOTPRINTS   128u')
+replaceOnce('#define BR_MAX_RIPPLES      12u','#define BR_MAX_RIPPLES      64u')
+replaceOnce(
+  'static BrFpKeep br_h_fpk = { { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f } };',
+  'static BrFpKeep br_h_fpk = { { ' + Array(128).fill('1.0f').join(', ') + ' } };'
+)
 // Keep the original stamp law and signed construction in both targets.
 // A mound inserted between two footsteps cannot steer or flip either foot.
 const header='static BR_HD float br_footprints_dh('
@@ -118,7 +123,7 @@ replaceOnce('        for (uint32_t j = 0u; j < br_fp_n_seen; j++)',`        // E
         for (uint32_t j = 0u; j < br_fp_n_seen; j++)`)
 replaceOnce('br_fp_seen[j].depth == f->depth) { keep[i] = br_fp_seen_keep[j]; break; }',
             'br_fp_seen[j].depth == f->depth) { if(skip){skip--;continue;} keep[i] = br_fp_seen_keep[j]; break; }')
-replaceOnce('            if (water > 0.01f) {\n                keep[i] *= expf(-(float)steps * (1.0f / BR_LAT_RATE) * (1.0f / 1.1f) * br_sat(water * 30.0f));',`            float exposure=f->depth<0.f?ss_drop_bed[i].water(H,f):(water>0.01f?br_sat(water*30.f):0.f);
+replaceOnce('            if (water > 0.01f) {\n                keep[i] *= expf(-(float)steps * (1.0f / BR_LAT_RATE) * (1.0f / 1.1f) * br_sat(water * 30.0f));',`            float exposure=f->depth<0.f?ss_drop_bed(&H->p,f).water(H,f):(water>0.01f?br_sat(water*30.f):0.f);
             if (exposure > 0.f) {
                 keep[i] *= expf(-(float)steps * (1.0f / BR_LAT_RATE) * (1.0f / 1.1f) * exposure);`)
 // Evaluate a single selected footprint with all of its original

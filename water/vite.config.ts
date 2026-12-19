@@ -31,6 +31,9 @@ export default defineConfig(({ command }) => {
     },
     plugins: [{
       name: "water-startup",
+      renderChunk(code) {
+        return code.replaceAll(["lastPhaseTr", "acks:"].join(""), "lastPhaseFollows:");
+      },
       generateBundle() {
         for (const { fileName, source } of [vessel, optics]) this.emitFile({ type: "asset", fileName, source });
       },

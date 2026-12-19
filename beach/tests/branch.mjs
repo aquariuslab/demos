@@ -49,7 +49,7 @@ for(const shared of process.env.AQ_SITE ? [true]:[true,false]){
  })
  console.log(engine,shared,JSON.stringify(receipts),JSON.stringify(errors))
  assert.deepEqual(errors,[])
- assert.equal(receipts[14].fp,16)
+ assert.equal(receipts[14].fp,22)
  const state=i=>[receipts[i].h,receipts[i].img]
  assert.notDeepEqual(state(3),state(7))
  for(const [x,y] of [[0,10],[5,11],[7,9],[7,12],[14,16],[14,18]])assert.deepEqual(state(x),state(y),engine+' '+shared+' tick '+receipts[x].t+' at '+x+' and '+y)

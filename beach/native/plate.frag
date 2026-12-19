@@ -2,7 +2,7 @@
 precision highp float;
 precision highp int;
 uniform vec4 u[32];
-uniform vec4 extra[58];
+uniform vec4 extra[146];
 // Zero for presentation. Otherwise this is the centre of a device pixel
 // in the last presented frame, independent of the query target's size.
 uniform vec2 touchRay;
@@ -168,15 +168,19 @@ float lobe(vec2 p,vec2 size){
 float ss_drop(float dx,float dz,float radius,float fx,float fz);
 vec4 stamp(int i){if(i<16)return u[8+i];return extra[i-16];}
 bool marked(int i,bool visible){
-  vec4 masks=extra[visible?49:48];
-  int mask=int(u[24].x>16.?masks[i/16]:(visible?u[25].w:u[25].z));
-  return (mask&(1<<(i%16)))!=0;
+  if(u[24].x<=16.)return (int(visible?u[25].w:u[25].z)&(1<<i))!=0;
+  int k=i>>5;
+  uint raw=floatBitsToUint(extra[visible?113:112][k]);
+  uint hi2=(uint(u[24].y)>>uint(2*k+(visible?8:0)))&3u;
+  uint mask=(raw&0x9fffffffu)|(hi2<<29u);
+  return (mask&(1u<<uint(i&31)))!=0u;
 }
 bool away(vec2 p,int i,float margin){
   if(u[24].x<=16.||(i%8)!=0)return false;
-  vec4 box=extra[50+i/8];
+  vec4 box=extra[114+i/8];
   return any(lessThan(p,box.xy-margin))||any(greaterThan(p,box.zw+margin));
 }
+vec4 rippleAt(int i){if(i<6)return u[26+i];return extra[124+i];}
 float prints(vec2 p){
   float h=0.;
   int count=int(u[24].x);
@@ -359,7 +363,7 @@ vec3 coast(vec3 ro,vec3 d,float t,vec2 p,vec4 v,float bh,float wh){
   // The world classifies a touch once. The lattice already carries the
   // slope of a local impact, so only its short foam disc belongs here.
   for(int i=0;i<int(u[25].x);i++){
-    vec4 source=u[26+i];float age=time-source.z;
+    vec4 source=rippleAt(i);float age=time-source.z;
     vec2 dir=p-source.xy;
     if((int(u[25].y)&(1<<i))!=0){
       float disc=sat(1.-length(dir)/(.30+.75*age));

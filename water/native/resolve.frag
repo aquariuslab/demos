@@ -31,6 +31,25 @@ void main(){
   // *before* the ray branches resolves even a nearly horizontal tangent.
   if(c.a>.195 && c.a<.805){
     vec2 g=vec2(edge(p+x)-edge(p-x),edge(p+y)-edge(p-y));
+    if(dot(g,g)<1.e-3){
+      float m=luma(c.rgb);
+      float nw=luma(sampleAt(p+y-x)),n=luma(sampleAt(p+y)),ne=luma(sampleAt(p+y+x));
+      float w=luma(sampleAt(p-x)),e=luma(sampleAt(p+x));
+      float sw=luma(sampleAt(p-y-x)),s=luma(sampleAt(p-y)),se=luma(sampleAt(p-y+x));
+      g=vec2(2.*(e-w)+ne+se-nw-sw,2.*(n-s)+ne+nw-se-sw);
+      if(dot(g,g)<1.e-5)g=vec2(abs(e+w-2.*m),abs(n+s-2.*m));
+      float g2=dot(g,g);
+      if(g2<1.e-8){pixel=vec4(c.rgb,1.);return;}
+      vec2 normal=g*inversesqrt(g2);
+      vec2 tangent=vec2(-normal.y,normal.x);
+      vec2 v=normal*1.28;
+      vec3 ridge=mix(c.rgb,.5*(alongRay(p,.7*tangent)+alongRay(p,-.7*tangent)),.45);
+      vec3 bg=.5*(alongRay(p,-v)+alongRay(p,v));
+      float coverage=smoothstep(-.72,.72,(c.a-.5)*4.);
+      vec3 colour=mix(ridge*ridge,bg*bg,coverage);
+      pixel=vec4(sqrt(colour),1.);
+      return;
+    }
     vec2 normal=g*inversesqrt(max(dot(g,g),1.e-7));
     vec2 v=normal*1.28;
     vec3 below=alongRay(p,-v),above=alongRay(p,v);

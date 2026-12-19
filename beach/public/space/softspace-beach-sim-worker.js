@@ -21,7 +21,7 @@ let recOffsets;
 let haloSab = null;
 let ctrl = null;
 let issued,issuedKeep;
-const READY=16,MAX_FOOTPRINTS=64;
+const READY=16,MAX_FOOTPRINTS=128,MAX_RIPPLES=64;
 
 let latGen = 0;
 let workingSlabBytes = 0;
@@ -55,7 +55,7 @@ function applyWorld(world, seedLo, seedHi) {
     const f = fps[i];
     ex.ss_beach_set_footprint(i, f.x, f.z, f.radius, f.depth);
   }
-  for (let i = 0; i < rips.length && i < 12; i++) {
+  for (let i = 0; i < rips.length && i < MAX_RIPPLES; i++) {
     const r = rips[i];
     ex.ss_coast_offer(i, r.x, r.z, r.t0, r.amp);
   }
@@ -228,7 +228,7 @@ function activeSand(t,end=prints.length){
   return active.reverse();
 }
 function atClock(world,t){
-  const out={...world,timeS:t/120,footprints:activeSand(t),ripples:latest(splashes,t,12,dropped)};
+  const out={...world,timeS:t/120,footprints:activeSand(t),ripples:latest(splashes,t,MAX_RIPPLES,dropped)};
   for(let j=weather.length;j--;)if(weather[j].at<=t){
     out.windMps=weather[j].wind;break;
   }

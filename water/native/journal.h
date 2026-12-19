@@ -85,8 +85,142 @@ static Recipe incoming;
  * still leaves the same physical history and the same future. */
 enum { STRIDE=8, NEAR=3*STRIDE, FINE=8, COARSE=16, FAR=FINE+COARSE };
 typedef struct { double at; uint32_t slab[SS_WORDS]; } Sample;
-static unsigned coarse_limit=COARSE;
-static Sample near_axis[NEAR],far_axis[FAR],first;
+static Sample near_axis[NEAR],far_axis[FAR],hint_axis[4],n2_scratch,first;
+
+/* Fixed-size static N2 tile-XOR waypoint ring (0 dynamic heap/page growth).
+ * Preserves evicted stride-8 waypoints losslessly against first.slab so
+ * scrubbing across long pours replays <= 7 steps with restore_abs_err = 0. */
+enum {
+    N2_RING_WORDS = 3014656,
+    N2_META_CAP = 128,
+    N2_HDR_WORDS = (SS_TILES + 15) / 16
+};
+typedef struct { double at, ref_at; uint32_t offset, len; } N2Waypoint;
+static N2Waypoint n2_entries[N2_META_CAP];
+static uint32_t n2_ring_data[N2_RING_WORDS];
+static uint32_t n2_meta_tail, n2_meta_head, n2_write_pos;
+static double n2_peak_at;
+
+static void n2_clear(void){
+    n2_meta_tail=n2_meta_head=n2_write_pos=0;
+    n2_peak_at=0;
+    n2_scratch.at=-1;
+}
+static int n2_has_waypoint(double t){
+    for(uint32_t k=n2_meta_tail;k<n2_meta_head;k++){
+        if(n2_entries[k%N2_META_CAP].at==t)return 1;
+    }
+    return 0;
+}
+static int in_coarse_axis(double t){
+    for(unsigned j=0;j<COARSE;j++)if(far_axis[j].at==t)return 1;
+    return 0;
+}
+static const Sample *n2_pick_anchor(double t,double *ref_at_out){
+    const Sample *best=&first;
+    double best_at=0;
+    for(unsigned j=0;j<COARSE;j++){
+        const Sample *p=far_axis+j;
+        if(p->at>best_at && p->at<t && ((uint64_t)p->at%128ull)==0){
+            best=p;best_at=p->at;
+        }
+    }
+    *ref_at_out=best_at;
+    return best;
+}
+static void n2_store_waypoint(double t,const uint32_t *state){
+    if(ss_in_child || t<=0 || n2_has_waypoint(t))return;
+    double ref_at=0;
+    const uint32_t *ref_slab=n2_pick_anchor(t,&ref_at)->slab;
+    uint32_t hdr[N2_HDR_WORDS];
+    __builtin_memset(hdr,0,sizeof hdr);
+    uint8_t *payload=(uint8_t *)(void *)ss_patch;
+    uint32_t byte_pos=0;
+    for(unsigned tile=0;tile<SS_TILES;tile++){
+        unsigned start=tile*SS_TILE;
+        unsigned words_in_tile=start+SS_TILE<=SS_WORDS?SS_TILE:(SS_WORDS-start);
+        if(words_in_tile==SS_TILE){
+            uint8_t dx_buf[256];
+            uint16_t masks[16];
+            unsigned nz=0;
+#if defined(__wasm_simd128__)
+            const v128_t zero=wasm_i8x16_splat(0);
+            v128_t any=zero;
+            const uint8_t *sa=(const uint8_t *)(const void *)(state+start);
+            const uint8_t *sb=(const uint8_t *)(const void *)(ref_slab+start);
+            for(unsigned g=0;g<16;g++){
+                v128_t dx=wasm_v128_xor(wasm_v128_load(sa+g*16),wasm_v128_load(sb+g*16));
+                any=wasm_v128_or(any,dx);
+                wasm_v128_store(dx_buf+g*16,dx);
+                uint16_t m=(uint16_t)wasm_i8x16_bitmask(wasm_i8x16_ne(dx,zero));
+                masks[g]=m;
+                nz+=(unsigned)__builtin_popcount(m);
+            }
+            if(!wasm_v128_any_true(any))continue;
+#else
+            const uint8_t *sa=(const uint8_t *)(const void *)(state+start);
+            const uint8_t *sb=(const uint8_t *)(const void *)(ref_slab+start);
+            for(unsigned g=0;g<16;g++){
+                uint16_t m=0;
+                for(unsigned b=0;b<16;b++){
+                    uint8_t d=sa[g*16+b]^sb[g*16+b];
+                    dx_buf[g*16+b]=d;
+                    if(d){m|=(uint16_t)(1u<<b);nz++;}
+                }
+                masks[g]=m;
+            }
+            if(!nz)continue;
+#endif
+            if(32u+nz<256u){
+                hdr[tile/16]|=1u<<((tile%16)*2);
+                __builtin_memcpy(payload+byte_pos,masks,32);
+                byte_pos+=32;
+                for(unsigned g=0;g<16;g++){
+                    uint32_t m=masks[g];
+                    const uint8_t *chunk=dx_buf+g*16;
+                    while(m){
+                        payload[byte_pos++]=chunk[__builtin_ctz(m)];
+                        m&=m-1;
+                    }
+                }
+            }else{
+                hdr[tile/16]|=2u<<((tile%16)*2);
+                __builtin_memcpy(payload+byte_pos,dx_buf,256);
+                byte_pos+=256;
+            }
+        }else{
+            unsigned diff=0;
+            for(unsigned j=0;j<words_in_tile;j++)diff|=state[start+j]^ref_slab[start+j];
+            if(!diff)continue;
+            hdr[tile/16]|=2u<<((tile%16)*2);
+            for(unsigned j=0;j<words_in_tile;j++){
+                uint32_t w=state[start+j]^ref_slab[start+j];
+                __builtin_memcpy(payload+byte_pos,&w,4);
+                byte_pos+=4;
+            }
+        }
+    }
+    while(byte_pos&3u)payload[byte_pos++]=0;
+    uint32_t payload_words=byte_pos>>2;
+    uint32_t total_len=N2_HDR_WORDS+payload_words;
+    if(total_len>N2_RING_WORDS)return;
+    if(n2_write_pos+total_len>N2_RING_WORDS){
+        while(n2_meta_tail<n2_meta_head && n2_entries[n2_meta_tail%N2_META_CAP].offset>=n2_write_pos)
+            n2_meta_tail++;
+        n2_write_pos=0;
+    }
+    while(n2_meta_tail<n2_meta_head &&
+          (n2_meta_head-n2_meta_tail>=N2_META_CAP ||
+           (n2_entries[n2_meta_tail%N2_META_CAP].offset<n2_write_pos+total_len &&
+            n2_entries[n2_meta_tail%N2_META_CAP].offset+n2_entries[n2_meta_tail%N2_META_CAP].len>n2_write_pos))){
+        n2_meta_tail++;
+    }
+    __builtin_memcpy(n2_ring_data+n2_write_pos,hdr,N2_HDR_WORDS*4);
+    if(payload_words)__builtin_memcpy(n2_ring_data+n2_write_pos+N2_HDR_WORDS,payload,(size_t)payload_words*4);
+    n2_entries[n2_meta_head%N2_META_CAP]=(N2Waypoint){t,ref_at,n2_write_pos,total_len};
+    n2_meta_head++;
+    n2_write_pos+=total_len;
+}
 // The signed standing wave uses only these admitted mode operands.
 // No glass, control, heat or other parcel column is kept for a reset.
 static struct {
@@ -128,16 +262,19 @@ static void fine(double t){
     if(!ss_in_child && p->at>=0 && (uint64_t)p->at%STRIDE){
         Sample *out=recent(t);
         if(out!=p)store_sample(out,p->at,p->slab);
+    }else if(p->at>0 && (uint64_t)p->at%STRIDE==0 && !in_coarse_axis(p->at)){
+        n2_store_waypoint(p->at,p->slab);
     }
     store_sample(p,t,ss_previous);
 }
 static void checkpoint(double t){
     uint64_t grain=STRIDE;
-    while(t>coarse_limit*grain)grain*=2;
+    while(t>COARSE*grain)grain*=2;
     if((uint64_t)t%grain){fine(t);return;}
-    for(unsigned j=0;j<coarse_limit;j++){
+    for(unsigned j=0;j<COARSE;j++){
         Sample *p=far_axis+j;
         if(p->at<0 || (p->at<t && (uint64_t)p->at%grain)){
+            if(p->at>0)n2_store_waypoint(p->at,p->slab);
             store_sample(p,t,ss_previous);
             return;
         }
@@ -154,6 +291,7 @@ SS_EXPORT void ss_visit_waypoint(double t){
 static Sample *locate(double t){
     if(t<0)return 0;
     if(!t)return &first;
+    if(n2_scratch.at==t)return &n2_scratch;
     for(unsigned i=0;i<NEAR;i++)if(near_axis[i].at==t)return near_axis+i;
     unsigned start=(uint64_t)t%STRIDE ? COARSE : 0;
     for(unsigned i=start;i<FAR;i++)if(far_axis[i].at==t)return far_axis+i;
@@ -167,6 +305,18 @@ SS_EXPORT uint32_t ss_visit_bytes(void){
 SS_EXPORT void ss_visit_cut(double t){
     for(unsigned j=0;j<NEAR;j++)if(near_axis[j].at>t)near_axis[j].at=-1;
     for(unsigned j=0;j<FAR;j++)if(t<0 || far_axis[j].at>t)far_axis[j].at=-1;
+    if(t<0 || n2_scratch.at>t)n2_scratch.at=-1;
+    if(t<0){
+        for(unsigned j=0;j<4;j++)hint_axis[j].at=-1;
+        n2_clear();
+    }else{
+        for(uint32_t k=n2_meta_tail;k<n2_meta_head;k++){
+            if(n2_entries[k%N2_META_CAP].at>t)n2_entries[k%N2_META_CAP].at=-1;
+        }
+        while(n2_meta_head>n2_meta_tail && n2_entries[(n2_meta_head-1)%N2_META_CAP].at<0)
+            n2_meta_head--;
+        if(n2_peak_at>t)n2_peak_at=t;
+    }
 }
 SS_EXPORT void ss_visit_sync(void){__builtin_memcpy(ss_previous,ss_current,4*SS_WORDS);}
 static void reset_paths(void);
@@ -208,13 +358,14 @@ SS_EXPORT void ss_visit_slosh(double base,double height,double omega,
 SS_EXPORT void ss_visit_signed_pose(void){
     __builtin_memcpy(ss_previous+SS_WORDS-36,ss_current+SS_WORDS-36,36*4);
 }
-SS_EXPORT void ss_visit_begin(void){store_sample(&first,0,ss_previous);}
+SS_EXPORT void ss_visit_begin(void){n2_clear();store_sample(&first,0,ss_previous);}
 SS_EXPORT void ss_visit_load(void){__builtin_memcpy(ss_current,ss_previous,4*SS_WORDS);}
 SS_EXPORT int ss_visit_join(void){
     for(unsigned i=0;i<SS_WORDS;i++)if(ss_previous[i]!=first.slab[i])return 0;
     return 1;
 }
 SS_EXPORT void ss_visit_advance(double t){
+    if(t>n2_peak_at)n2_peak_at=t;
     ss_visit_sync();
     if((uint64_t)t%STRIDE==0)checkpoint(t);
     else store_sample(recent(t),t,ss_previous);
@@ -228,6 +379,53 @@ SS_EXPORT double ss_visit_floor(double t){
     for(unsigned i=0;i<FAR;i++)if(far_axis[i].at>best && far_axis[i].at<=t)best=far_axis[i].at;
     for(unsigned i=0;i<NEAR;i++)if(near_axis[i].at>best && near_axis[i].at<=t)best=near_axis[i].at;
     return best;
+}
+SS_EXPORT double ss_visit_n2_floor(double index){
+    if(!ss_in_child || !(n2_peak_at>2.0*(double)(COARSE*STRIDE)))return 0;
+    double base=ss_visit_floor(index);
+    const N2Waypoint *best=0;
+    const Sample *best_ref=0;
+    for(uint32_t k=n2_meta_tail;k<n2_meta_head;k++){
+        const N2Waypoint *wp=&n2_entries[k%N2_META_CAP];
+        if(wp->at>base && wp->at<=index){
+            const Sample *ref=wp->ref_at>0?locate(wp->ref_at):&first;
+            if(!ref)continue;
+            if(!best || wp->at>best->at){best=wp;best_ref=ref;}
+        }
+    }
+    if(!best)return 0;
+    const uint32_t *hdr=n2_ring_data+best->offset;
+    const uint8_t *payload=(const uint8_t *)(const void *)(hdr+N2_HDR_WORDS);
+    uint32_t byte_pos=0;
+    __builtin_memcpy(ss_previous,best_ref->slab,4*SS_WORDS);
+    for(unsigned tile=0;tile<SS_TILES;tile++){
+        unsigned code=(hdr[tile/16]>>((tile%16)*2))&3u;
+        if(!code)continue;
+        unsigned start=tile*SS_TILE;
+        unsigned words_in_tile=start+SS_TILE<=SS_WORDS?SS_TILE:(SS_WORDS-start);
+        uint8_t *dst=(uint8_t *)(void *)(ss_previous+start);
+        if(code==1u){
+            uint16_t masks[16];
+            __builtin_memcpy(masks,payload+byte_pos,32);
+            byte_pos+=32;
+            for(unsigned g=0;g<16;g++){
+                uint32_t m=masks[g];
+                uint8_t *chunk=dst+g*16;
+                while(m){
+                    chunk[__builtin_ctz(m)]^=payload[byte_pos++];
+                    m&=m-1;
+                }
+            }
+        }else{
+            unsigned nb=words_in_tile*4;
+            for(unsigned b=0;b<nb;b++)dst[b]^=payload[byte_pos+b];
+            byte_pos+=nb;
+        }
+    }
+    __builtin_memcpy(n2_scratch.slab,ss_previous,4*SS_WORDS);
+    n2_scratch.at=best->at;
+    ss_visit_load();
+    return best->at;
 }
 SS_EXPORT void ss_visit_refill(double t,double focus){
     if(!ss_in_child)__builtin_trap();

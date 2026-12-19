@@ -46,7 +46,7 @@ export function linkPlate(gl: WebGL2RenderingContext, source: string): WebGLProg
     gl.deleteShader(shader);
   };
   attach(gl.VERTEX_SHADER,`#version 300 es
-uniform vec4 wake[32];
+uniform vec4 wake[64];
 void main(){
  int i=gl_VertexID;
  if(i<3){

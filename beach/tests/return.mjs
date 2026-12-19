@@ -43,7 +43,7 @@ const hash=data=>createHash('sha256').update(data).digest('hex')
 function snapshot(v){
  const bytes=(p,len)=>new Uint8Array(v.memory.buffer,p,len)
  return Object.fromEntries([...fields.map(k=>[k,hash(bytes(v['ss_beach_lat_'+k+'_ptr'](),n*(k==='s'?2:4)))]),
-   ['wash',hash(bytes(v.ss_beach_fp_keep_ptr(),64))],['injections',v.ss_beach_lat_n_inj()],
+   ['wash',hash(bytes(v.ss_beach_fp_keep_ptr(),512))],['injections',v.ss_beach_lat_n_inj()],
    ['record',hash(bytes(v===m?other:v.ss_beach_rec_ptr(),n*32))]])
 }
 const flags=[0,100,176,256]
@@ -95,9 +95,11 @@ for(let t=631;t<=660;t++){
  forward(t,true)
  if(t%3===2){
   m.ss_beach_invalidate_after(629)
+  const min=Math.max(630,t-24)
+  A.equal(m.ss_coast_shift(min-1),0)
   undo(t-1);undo(t-2)
-  A.equal(m.ss_coast_shift(t-3),0)
-  forward(t-1,false);forward(t,false)
+  if(t>632)undo(min)
+  for(let k=m.ss_beach_lat_clock()+1;k<=t;k++)forward(k,false)
  }
 }
 const original=base.get(660)
@@ -108,7 +110,9 @@ function redo(t){
  A.equal(m.ss_coast_shift(t),count)
  emit();compare(t)
 }
-undo(658);redo(660);undo(659);redo(660);undo(658)
+undo(658);redo(660);undo(659);redo(660)
+A.equal(m.ss_coast_shift(635),0)
+undo(648);undo(636);redo(648);redo(660);undo(658)
 m.ss_beach_invalidate_after(658)
 A.equal(m.ss_coast_shift(660),0)
 branch=true

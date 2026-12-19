@@ -4,8 +4,11 @@ import type {
   CameraPreset,
   LightingPreset,
 } from "./engine/BeachComputerApp";
+import type { AquariusRuntimeBus } from "../../shared/runtime-bus.mjs";
 import { DOCK_BUTTONS, type DockAction, type DockButtonSpec } from "./icons";
 import { readout, SEP } from "./reading";
+
+export type { AquariusRuntimeBus };
 
 export interface BeachUiMount {
   readonly dockEl: HTMLElement;
@@ -194,6 +197,13 @@ export function mountBeachUi(controller: BeachComputerController, mount: BeachUi
     setAttr("atmosphere", "aria-label", labelFor(specs.get("atmosphere")!, s));
     setAttr("camera", "data-vantage", s.cameraPreset);
     setAttr("camera", "aria-label", labelFor(specs.get("camera")!, s));
+    controller.syncShellUi?.({
+      readout: reading.textContent ?? "",
+      guide: guide.textContent ?? "",
+      dock: `${s.computerVisible}|${s.timeDirection}|${s.paused}|${s.lightingPreset}|${s.cameraPreset}|${s.sunLive}|${cloudy}`,
+      sunMinute: minute,
+      computerVisible: s.computerVisible,
+    });
   }
 
   function run(action: DockAction): void {

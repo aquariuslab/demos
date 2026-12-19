@@ -796,6 +796,9 @@ SS_EXPORT uint32_t ss_site_claim(uint32_t start){
         {(uintptr_t)g_rgba_slab,sizeof(g_rgba_slab)},
         {(uintptr_t)near_axis,sizeof(near_axis)},
         {(uintptr_t)far_axis,sizeof(far_axis)},
+        {(uintptr_t)hint_axis,sizeof(hint_axis)},
+        {(uintptr_t)&n2_scratch,sizeof(n2_scratch)},
+        {(uintptr_t)n2_ring_data,sizeof(n2_ring_data)},
     };
     const unsigned count=sizeof(skip)/sizeof(skip[0]);
     if(start<65536 || start>end)return 0;
@@ -815,7 +818,9 @@ SS_EXPORT uint32_t ss_site_claim(uint32_t start){
     }
     for(unsigned j=0;j<NEAR;j++)near_axis[j].at=-1;
     for(unsigned j=0;j<FAR;j++)far_axis[j].at=-1;
-    live+=(NEAR+FAR)*sizeof(double);
+    for(unsigned j=0;j<4;j++)hint_axis[j].at=-1;
+    n2_scratch.at=-1;
+    live+=(NEAR+FAR+5)*sizeof(double);
     return live;
 }
 #endif

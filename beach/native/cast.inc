@@ -12,7 +12,7 @@ static float ss_sculpt(BrVec3 ro,BrVec3 rd,float hit,const BrWorldState *ws){
 // One local mask per ray segment. Enumerate the least significant set
 // bit first. Converting an isolated power of two to float is exact.
 // A stride needs its original neighbours, so defer to the full rule.
-uvec2 touches;
+uvec4 touches;
 // Until a bed crossing is found the incoming wave clips each chord.
 // Once it is found only closer sand can change the answer.
 
@@ -21,13 +21,17 @@ int firstBit(uint bits){
 }
 float castPrints(vec2 p){
     float h=0.;
-    uvec2 bits=touches;
-    while(any(notEqual(bits,uvec2(0)))){
+    uvec4 bits=touches;
+    while(any(notEqual(bits,uvec4(0)))){
         int i=0;
         if(bits.x!=0u){
             i=firstBit(bits.x);bits.x&=bits.x-1u;
-        }else{
+        }else if(bits.y!=0u){
             i=32+firstBit(bits.y);bits.y&=bits.y-1u;
+        }else if(bits.z!=0u){
+            i=64+firstBit(bits.z);bits.z&=bits.z-1u;
+        }else{
+            i=96+firstBit(bits.w);bits.w&=bits.w-1u;
         }
         vec4 f=stamp(i);vec2 d=p-f.xy;
         if(dot(d,d)>3.61*f.z*f.z || f.w==0.)continue;
@@ -47,18 +51,19 @@ float ss_sculpt(vec3 ro,vec3 rd,float hit){
     sandHit=false;sampled=false;
     // Only indexed disks crossing the projected line can affect a probe.
     // Pad its unnormalised distance for highp roundoff over the full ray.
-    uvec2 crossed=uvec2(0);
+    uvec4 crossed=uvec4(0);
     vec2 normal=vec2(rd.z,-rd.x);
     float norm=length(normal);
     for(int k=0;k<count;k++){
         vec4 f=stamp(k);
         float gap=abs(dot(f.xy-ro.xz,normal))-.002;
-        if(gap<=1.9*f.z*norm)crossed[k/32]|=1u<<uint(k%32);
+        if(gap<=1.9*f.z*norm)crossed[k>>5]|=1u<<uint(k&31);
     }
 
 #endif
     float speed=rd.x*rd.x+rd.z*rd.z;
     if(speed<1.e-8f)return hit;
+    float m_first=1.0f,m_last=0.0f;
     for(int i=0;i<count;i++){
 #ifdef SS_CAST_NATIVE
         const BrFootprint *f=ws->footprints+i;
@@ -85,32 +90,33 @@ float ss_sculpt(vec3 ro,vec3 rd,float hit){
         if(first>=hit||last<=0.02f)continue;
         if(first<0.02f)first=0.02f;
         if(last>hit)last=hit;
+        if(m_last>m_first && first>=m_first && last<=m_last && (m_last-m_first)<=1.35f*(last-first))continue;
 #ifndef SS_CAST_NATIVE
         // Intersect the line support with this finite chord. The nearest
         // point bounds every descendant of a drop, including glancing hits.
-        uvec2 left=crossed;
-        touches=uvec2(0);
+        uvec4 left=crossed;
+        touches=uvec4(0);
         // Fold the support of each signed source into four ordered
         // quarters of the chord. Each lane bounds five sample intervals.
         // Nothing about the wave or the eroded height is cached here.
         vec4 cap=vec4(0.);
         vec4 beginT=mix(vec4(first),vec4(last),vec4(0.,.25,.5,.75));
         vec4 endT=vec4(beginT.yzw,last);
-        while(any(notEqual(left,uvec2(0)))){
+        while(any(notEqual(left,uvec4(0)))){
             int j;
             if(left.x!=0u){j=firstBit(left.x);left.x&=left.x-1u;}
-            else{j=32+firstBit(left.y);left.y&=left.y-1u;}
+            else if(left.y!=0u){j=32+firstBit(left.y);left.y&=left.y-1u;}
+            else if(left.z!=0u){j=64+firstBit(left.z);left.z&=left.z-1u;}
+            else{j=96+firstBit(left.w);left.w&=left.w-1u;}
             vec4 g=stamp(j);
             float t=clamp(dot(g.xy-ro.xz,rd.xz)/speed,first,last);
             float dist=length(g.xy-(ro.xz+t*rd.xz))-.002;
             if(dist>1.9*g.z)continue;
-            touches[j/32]|=1u<<uint(j%32);
+            touches[j>>5]|=1u<<uint(j&31);
             // A foot raises at most (1/8+1/6) times the five weights
             // summing to 3.7. Its heading never enlarges the disk.
             if(g.w>=0.){
-                // This footprint may wash away independently. Its depth
-                // contributes even when a later bound rejects the chord.
-                dryRay=false;cap+=1.1*g.w;continue;
+                cap+=1.1*g.w;continue;
             }
             float rr=max(0.,dist)/(1.9*g.z);
             // All daughters end before sqrt(2)*.393 + .285 < .85.
@@ -196,13 +202,14 @@ float ss_sculpt(vec3 ro,vec3 rd,float hit){
         sampled=true;
 #endif
         float a=first,b=last,prior=0.0f,before=0.0f,stepT=(last-first)*0.05f;
-        bool crossFound=false;
+        bool crossFound=false,cleared=true;
         for(int j=begin;j<=20;j++){
             float t=first+stepT*float(j);
             float gap=SS_CLEAR(t);
             if(gap<=0.0f){
                 b=t;
                 crossFound=(j>0);
+                cleared=false;
                 break;
             }
             // On a glancing ray two clear samples can enclose a peak.
@@ -211,13 +218,16 @@ float ss_sculpt(vec3 ro,vec3 rd,float hit){
                 float m=a+0.5f*stepT*(before-gap)/(before+gap-2.0f*prior);
                 if(SS_CLEAR(m)<=0.0f){
                     if(m<a)a-=stepT;
-                    b=m;crossFound=true;
+                    b=m;crossFound=true;cleared=false;
                     break;
                 }
             }
             before=prior;prior=gap;a=t;
         }
-        if(!crossFound)continue;
+        if(!crossFound){
+            if(cleared){m_first=first;m_last=last;}
+            continue;
+        }
         for(int j=0;j<9;j++){
             float t=(a+b)*0.5f;
             if(SS_CLEAR(t)<=0.0f)b=t;else a=t;

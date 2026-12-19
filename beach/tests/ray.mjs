@@ -15,7 +15,7 @@ try{
    g.shaderSource=function(s,v){
     if(instrument && v.includes('outC=coast(')){
       v=v.replace('outC=coast(ro,rd,t,p,lat,bh,wh);',
-        'float mm=floor(t*1000.+.5);pixel=vec4(mod(mm,256.),floor(mm/256.),wh>bh&&lat.y>=.0015?2.:1.,255.)/255.;return;')
+        'float mm=floor(t*1000.+.5);pixel=vec4(mod(mm,256.),floor(mm/256.),wh>bh&&lat.y>0.?2.:1.,255.)/255.;return;')
     }
     return source.call(this,s,v)
    }
@@ -78,7 +78,7 @@ try{
    console.log(fixture,t,JSON.stringify(r))
    if(fixture){
      A.equal(r.n,925);A.equal(r.kinds,0);A.equal(r.far,0);A.equal(r.gl,0)
-     if(t===860)A.equal(r.info[0],'49577aeb63035214')
+     if(t===860)A.equal(r.info[0],'412ed82ac7385660')
    }
    A.equal(r.frames,0);A.equal(r.hit.hitKind,t===860?2:1)
  }

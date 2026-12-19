@@ -7,7 +7,7 @@ import {webkit,chromium} from 'playwright-core'
 const source=readFileSync('native/plate.frag','utf8')
 const volume=source.includes('float volumeNoise(')
 const prefix=source.slice(0,source.indexOf('#endif',source.indexOf('#ifdef FIELD_FETCH'))+6)
-  .replace('out vec4 pixel;','').replace('uniform vec4 u[32];','')
+  .replace(/layout\(location=\d+\)\s*out[^;]+;/g,'').replace('out vec4 pixel;','').replace(/uniform vec4 (?:u|extra)\[\d+\];/g,'')
 const b=process.env.CHROMIUM?await chromium.launch({executablePath:process.env.CHROMIUM}):await webkit.launch()
 try{
  const page=await b.newPage()

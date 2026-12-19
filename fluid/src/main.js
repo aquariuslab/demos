@@ -3,6 +3,7 @@ import {writer} from './visit.js'
 import {gestures} from './gestures.js'
 import {lens} from './lens.js'
 import {readout,SEP} from './reading.js'
+import {acquireAquariusRuntimeBus,N3A} from '../../shared/runtime-bus.mjs'
 
 function boot() {
   const stage=window.__aquariusStage
@@ -22,6 +23,30 @@ function boot() {
   let last=0,raf=0,restart=true,submissions=0,pendingSeek=null,pendingPick=null
   let redraw=false,needsResize=true,detail=false,beginGrip=true,wait=null
   let rate=0,work=0,since=0,counted=0,spent=0,drawn=0
+  let runtimeBus=null,fluidFeed=null,shellBinding=null,lastFeedSeq=-1,activeBranch=0
+  const sampledXyz=new Float32Array(2048*3)
+  acquireAquariusRuntimeBus(stage,'.').then(bus=>{
+    if(!bus||closed)return
+    runtimeBus=bus
+    if(canvas.width&&canvas.height)bus.liquidlight.ensureLattice(canvas.width,canvas.height)
+    let lastDepth=0.45
+    fluidFeed=bus.liquidlight.createFluidFeed({
+      capacity:2048,
+      footprint:2,
+      project(x,y,z){
+        const p=optic?.project(x,y,z)
+        if(!p)return null
+        const d=p.depth??p.z??2.5
+        lastDepth=Math.max(0,Math.min(0.999,(d-1.0)*0.25))
+        return p
+      },
+      depthOf(){return lastDepth}
+    })
+    shellBinding=bus.shell.bindWorld({
+      program:'fluid',
+      onRewind(){if(frame&&!closed)api.goBack()}
+    })
+  }).catch(()=>{})
   function fault(err){
     if(closed)return
     failed=true;paused=true
@@ -51,6 +76,11 @@ function boot() {
     const said=[focus!==-1?'following '+focus:'',
       visible?frame.count.toLocaleString('en-US')+' particles'+SEP+frame.events+(frame.events===1?' pose':' poses'):''].filter(Boolean).join('\n')
     if(guide.textContent!==said)guide.textContent=said
+    if(shellBinding){
+      const dockKey=`${paused?1:0}:${reverse?1:0}:${visible?1:0}:${kind}`
+      const stateKey=`${dockKey}|${label}|${said}`
+      shellBinding.sync(stateKey,{readout:label,guide:said,dock:dockKey,drawer:visible},paused?N3A.SLEEP:N3A.DELTA_COMMIT)
+    }
   }
   // Delivered cadence and main-thread work over half-second windows.
   function measure(now){
@@ -77,10 +107,33 @@ function boot() {
         optic.resize(Math.max(1,Math.round(r.width*devicePixelRatio)),Math.max(1,Math.round(r.height*devicePixelRatio)))
       }
       needsResize=false
+      if(runtimeBus&&canvas.width&&canvas.height){
+        runtimeBus.liquidlight.ensureLattice(canvas.width,canvas.height)
+        fluidFeed?.clear()
+        lastFeedSeq=-1
+      }
     }
     // A section of this same commit can be read beside the tank.
     optic.draw(frame)
     if(optic.present(now))submissions++
+    if(runtimeBus&&fluidFeed){
+      const seq=frame.seq??frame.step??0
+      if(seq!==lastFeedSeq){
+        lastFeedSeq=seq
+        const total=frame.count|0
+        const sampleCount=Math.min(2048,total)
+        const stride=sampleCount>0?Math.max(1,Math.floor(total/sampleCount)):1
+        const src=frame.xyz
+        for(let i=0;i<sampleCount;i++){
+          const k=i*stride*3
+          sampledXyz[i*3]=src[k];sampledXyz[i*3+1]=src[k+1];sampledXyz[i*3+2]=src[k+2]
+        }
+        fluidFeed.update({count:sampleCount,xyz:sampledXyz})
+        runtimeBus.liquidlight.stepFrame(paused?0:1)
+      }else if(paused){
+        runtimeBus.liquidlight.stepFrame(0)
+      }
+    }
     if(optic.error)throw optic.error
     if(pendingPick){
       const hit=optic.pick(...pendingPick)
@@ -121,13 +174,18 @@ function boot() {
       // scrub must not select a discarded successor while we wait.
       frame.frontier=frame.step
       beginGrip=false
+      if(shellBinding&&!activeBranch)activeBranch=shellBinding.beginBranch()
     }
     busy=true
     const flags=(paused?1:0)|(reverse?2:0)|(restart?4:0)
     restart=false
     wait=visit.request(op,date,phase,now,flags,first).then(result=>{
       if(!result || closed)return
-      if(result.rejected){beginGrip=true;restart=true;return}
+      if(result.rejected){
+        if(activeBranch&&shellBinding){shellBinding.rollbackBranch(activeBranch);activeBranch=0}
+        beginGrip=true;restart=true;return
+      }
+      if(activeBranch&&shellBinding){shellBinding.commitBranch(activeBranch);activeBranch=0}
       // a newer gesture, turn or scrub supersedes this acknowledgement.
       if(seek && pendingSeek===seek && !result.deferred)pendingSeek=null
       if(result.atInlet && reverse && !restart){
@@ -170,6 +228,7 @@ function boot() {
   function setPaused(value){paused=!!value;detail=true;restart=true;update();wake()}
   function scrub(date,phase=0){
     if(!Number.isInteger(date)||date<0)return
+    if(frame&&date<(frame.step??0))shellBinding?.rewind(1)
     reverse=false;pendingSeek={date,phase};beginGrip=true;setPaused(true)
   }
   function change(which,shape){
@@ -191,7 +250,9 @@ function boot() {
     get light(){return optic}, get memory(){return stage.memory}, get optics(){return {framesRendered:submissions}},
     getSnapshot:()=>({framesRendered:submissions,simStep:frame?.step,phase:frame?.phase,parts:frame?.parts,active:frame?.count,dt:frame?.dt,
       work:frame?.work,events:frame?.events,legs:frame?.legs,bytes:frame?.bytes,
-      ms:frame?.ms,paused,reverse,visible,focus}),
+      ms:frame?.ms,paused,reverse,visible,focus,
+      liquidlight:runtimeBus?.liquidlight.stats()??null,
+      softshell:shellBinding?.stats()??null}),
     get ready(){return !!frame&&!failed},frame:()=>frame,whenIdle:idle,frontier:()=>frame?.frontier??0,
     enabled:()=>!!frame&&!held&&!closed&&!failed,
     shapes:()=>shapes,selected:()=>selected,select:i=>{selected=i;detail=true;update()},
@@ -276,6 +337,9 @@ function boot() {
     async close(){
       closed=true;cancel();events.abort();ui.cancel()
       if(window.__aquariusFluid===api)delete window.__aquariusFluid
+      if(activeBranch&&shellBinding){shellBinding.rollbackBranch(activeBranch);activeBranch=0}
+      shellBinding?.dispose()
+      fluidFeed?.clear()
       room?.close();loupe?.close();optic?.dispose()
       if(visit)await visit.close()
       else await open

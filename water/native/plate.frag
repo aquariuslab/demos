@@ -62,23 +62,40 @@ vec3 normalAt(vec2 p){
 float strip(float x,float w,float blur){return 1.-smoothstep(w-blur,w+blur,abs(x));}
 // Finite windowpanes and strip lights. A common light field supplies
 // the base, facets, liquid and droplets. Grazing reflections stay bright.
-vec3 env(vec3 d){
+vec3 env(vec3 d,float rough){
+  float r=clamp(rough,0.,1.),blur=r*.14;
   float y=smoothstep(-.52,.86,d.y);
   vec3 sky=mix(vec3(.012,.023,.031),vec3(.36,.51,.61),y*y);
   vec2 uv=vec2(-d.z,d.y)/max(.001,-d.x);
-  float aperture=strip(uv.x-.25,.72,.022)*strip(uv.y-.64,.95,.039);
-  float rail=strip(uv.x-.12,.022,.014)+strip(uv.x+.26,.013,.009)+strip(uv.y-.42,.023,.013);
+  float aperture=strip(uv.x-.25,.72,.022+blur)*strip(uv.y-.64,.95,.039+blur);
+  float rail=strip(uv.x-.12,.022,.014+blur*.5)+strip(uv.x+.26,.013,.009+blur*.5)+strip(uv.y-.42,.023,.013+blur*.5);
   vec3 daylight=mix(vec3(13.8,9.2,5.3),vec3(4.3,6.6,9.0),smoothstep(-.2,.72,uv.y));
   sky+=daylight*aperture*(1.-fCull(rail));
   vec2 side=vec2(d.z,d.y)/max(.001,d.x);
-  sky+=vec3(3.1,6.7,8.4)*strip(side.x+.11,.16,.045)*strip(side.y-.54,.87,.1);
-  sky+=vec3(13.,8.2,3.)*strip(side.x-.36,.025,.014)*strip(side.y-.17,.82,.12);
-  sky+=vec3(.54,.70,.84)*strip(d.y-.65,.042,.036)*smoothstep(-.2,.8,d.z);
+  sky+=vec3(3.1,6.7,8.4)*strip(side.x+.11,.16,.045+blur)*strip(side.y-.54,.87,.1+blur);
+  sky+=vec3(13.,8.2,3.)*strip(side.x-.36,.025,.014+blur)*strip(side.y-.17,.82,.12+blur);
+  sky+=vec3(.54,.70,.84)*strip(d.y-.65,.042,.036+blur)*smoothstep(-.2,.8,d.z);
   float sun=max(0.,dot(d,normalize(vec3(-.46,.71,-.64))));
-  sky+=vec3(47.,31.,16.)*pow(sun,230.);
-  sky+=vec3(4.3,5.3,6.1)*smoothstep(.81,.99,d.y);
+  float expSun=230./(1.+22.*r+180.*r*r);
+  sky+=vec3(47.,31.,16.)*((expSun+2.)/232.)*pow(sun,expSun);
+  sky+=vec3(4.3,5.3,6.1)*smoothstep(.81-.16*r,.99,d.y)/(1.+1.2*r);
   sky+=vec3(1.8,1.23,.67)*exp(-20.*sq(d.x+.32)-7.*sq(d.y-.11))*max(0.,-d.z);
   return sky;
+}
+vec3 env(vec3 d){return env(d,0.);}
+float specRough(vec3 p,float t,int bounce,bool fluid){
+  float px=2.*u[3].w*max(t,.04)/u[1].w;
+  float r=.06*float(bounce);
+  if(u[4].w>.5){
+    vec3 lp=localDir(p-glassPos);
+    if(abs(lp.y-tall)<lip+.006)r=max(r,clamp(1.8*px/max(lip,.005),0.,.85));
+    else if(!fluid)r=max(r,clamp(1.5*px/max(rb,.08),0.,.45));
+    else{
+      float dist=max(0.,rb+slope*lp.y-wall-length(lp.xz));
+      if(dist<.096)r=max(r,clamp(170.*px*exp(-dist/.016),0.,.80));
+    }
+  }
+  return clamp(r,0.,1.);
 }
 float grainAt(vec2 x){return fract(52.982*fract(dot(x,vec2(.06711,.005837))));}
 #ifndef CONTAINED
@@ -235,35 +252,57 @@ void cone(vec3 p,vec3 d,float r,float lo,float hi,float signN,inout float t,inou
     }
   }
 }
-#ifdef CONTAINED
-// Footprint of the silhouette on the optical ray. A cone has an
-// analytic tangent. At each intersection with the centre cylinder
-// of the rolled lip, project the section perpendicular to the ray.
-// Derivatives are evaluated before either side of an edge can branch.
+// Footprint of the silhouette on the optical ray across both contained and
+// spilled states: outer/inner wall cones plus full 360-degree 3D rolled-lip
+// torus closest-approach covering front, rear and curved side rim cheeks.
 float silhouette(vec3 ro,vec3 rd){
+  if(u[4].w<.5)return 9.;
   vec3 p=localDir(ro-glassPos),d=localDir(rd);
+  float pxScale=2.*u[3].w*max(.25,dot(rd,u[1].xyz))/u[1].w;
   float a=dot(d.xz,d.xz),b=dot(p.xz,d.xz);
   float A=a-sq(slope*d.y);
-  float sideT=((rb+slope*p.y)*slope*d.y-b)/max(A,1.e-9);
-  vec3 h=p+d*sideT;
-  float shell=length(h.xz)-rb-slope*h.y;
-  float width=max(fwidth(shell),1.e-7);
-  float radius=u[12].x;
-  float delta=b*b-a*(dot(p.xz,p.xz)-sq(radius));
-  float speed=sqrt(max(0.,delta))/max(1.e-8,radius);
-  vec2 roots=(vec2(-b)+vec2(-1,1)*sqrt(max(0.,delta)))/max(a,1.e-9);
-  vec2 rise=p.y-tall+roots*d.y;
-  vec2 projection=abs(rise)*(speed*inversesqrt(max(1.e-9,sq(speed)+sq(d.y))))-lip;
-  vec2 px=projection/max(fwidth(projection),vec2(1.e-7));
+  float cosCone=inversesqrt(1.+slope*slope);
   float edge=9.;
-  if(A>0.&&sideT>0.&&h.y>0.&&h.y<u[12].y&&abs(shell)<width*2.)edge=shell/width;
-  if(speed>.065){
-    if(roots.x>0.&&abs(px.x)<abs(edge))edge=px.x;
-    if(roots.y>0.&&abs(px.y)<abs(edge))edge=px.y;
+  if(A>1.e-7){
+    float sideT=((rb+slope*p.y)*slope*d.y-b)/A;
+    vec3 h=p+d*sideT;
+    float shell=(length(h.xz)-rb-slope*h.y)*cosCone;
+    float wOut=max(pxScale*max(sideT,.05),1.e-7);
+    if(sideT>EPS&&h.y>0.&&h.y<u[12].y&&abs(shell)<2.2*wOut)edge=shell/wOut;
+    float ri=rb-wall;
+    float inT=((ri+slope*p.y)*slope*d.y-b)/A;
+    vec3 hi=p+d*inT;
+    float inShell=(length(hi.xz)-ri-slope*hi.y)*cosCone;
+    float wIn=max(pxScale*max(inT,.05),1.e-7);
+    if(inT>EPS&&hi.y>base&&hi.y<u[12].z&&abs(inShell)<2.0*wIn&&abs(inShell/wIn)<abs(edge))
+      edge=inShell/wIn;
   }
-  return u[4].w>.5?edge:9.;
+  float R=u[12].x;
+  float delta=b*b-a*(dot(p.xz,p.xz)-R*R);
+  float sDelta=sqrt(max(0.,delta));
+  float tPlane=abs(d.y)>1.e-5?(tall-p.y)/d.y:-b/max(a,1.e-7);
+  vec2 roots=a>1.e-7?(vec2(-b-sDelta,-b+sDelta)/a):vec2(tPlane);
+  for(int m=0;m<2;m++){
+    float tm=roots[m];
+    for(int k=0;k<2;k++){
+      vec3 q=p+d*tm;
+      float r=max(length(q.xz),1.e-6);
+      float dr=dot(q.xz,d.xz)/r,vr=r-R,vy=q.y-tall;
+      float denom=dr*dr+d.y*d.y+max(0.,vr/r)*max(0.,a-dr*dr);
+      tm-=(vr*dr+vy*d.y)/max(denom,1.e-5);
+    }
+    if(tm>EPS){
+      vec3 q=p+d*tm;
+      vec2 v=vec2(length(q.xz)-R,q.y-tall);
+      if(v.y+slope*v.x>=-.25*lip){
+        float wLip=max(pxScale*max(tm,.05),1.e-7);
+        float lipPx=(length(v)-lip)/wLip;
+        if(abs(lipPx)<2.2 && abs(lipPx)<abs(edge))edge=lipPx;
+      }
+    }
+  }
+  return edge;
 }
-#endif
 float vessel(vec3 ro,vec3 rd,out vec3 normal){
   if(u[4].w<.5)return FAR;
   vec3 p=localDir(ro-glassPos),d=localDir(rd),n=vec3(0);
@@ -533,7 +572,7 @@ vec3 trace(vec3 o,vec3 d){
     vec3 reflectD=reflect(d,n),outD=refract(d,n,medium/next);
     if(dot(outD,outD)<.01){d=reflectD;}
     else{
-      light+=thru*f*env(reflectD)*(fluid||medium<1.1?1.:.71);
+      light+=thru*f*env(reflectD,specRough(p,t,bounce,fluid))*(fluid||medium<1.1?1.:.71);
       thru*=1.-f;d=outD;medium=next;
     }
     o=p+d*.00012;
@@ -541,6 +580,7 @@ vec3 trace(vec3 o,vec3 d){
   return light+thru*.04*env(d);
 }
 #ifndef CONTAINED
+float shardEdge=9.;
 // Half-space clipping for the two faces and three fresh fracture edges.
 void cut(vec3 p,vec3 d,vec3 n,inout float nearT,inout float farT,inout vec3 h){
   float k=dot(d,n),v=-dot(p,n);
@@ -549,14 +589,17 @@ void cut(vec3 p,vec3 d,vec3 n,inout float nearT,inout float farT,inout vec3 h){
   if(k>0.)farT=min(farT,t);
   else if(t>nearT){nearT=t;h=n;}
 }
-float fragments(vec3 ro,vec3 rd,float stop,out vec3 norm,out int leaf){
+float fragments(vec3 ro,vec3 rd,float stop,bool primary,out vec3 norm,out int leaf){
   vec3 inv=1./rd;
+  float pxScale=2.*u[3].w*max(.25,dot(rd,u[1].xyz))/u[1].w;
+  vec3 padV=primary?sign(rd)*.0045:vec3(0.);
   int i=0,end=int(u[13].x);
   float hit=stop;leaf=-1;
+  float hitEdge=9.,missEdge=9.;
   for(int visit=0;visit<end;visit++){
     if(i>=end)break;
     vec4 a=texelFetch(plane3,ivec2(0,i),0), b=texelFetch(plane3,ivec2(1,i),0);
-    vec3 l=(a.xyz-ro)*inv,r=(b.xyz-ro)*inv,low=min(l,r),high=max(l,r);
+    vec3 l=(a.xyz-padV-ro)*inv,r=(b.xyz+padV-ro)*inv,low=min(l,r),high=max(l,r);
     if(max(0.,max(low.x,max(low.y,low.z)))>min(hit,min(high.x,min(high.y,high.z)))){i=int(a.w);continue;}
     if(b.w==0.){i++;continue;}
     vec3 A=texelFetch(plane3,ivec2(2,i),0).xyz;
@@ -564,28 +607,72 @@ float fragments(vec3 ro,vec3 rd,float stop,out vec3 norm,out int leaf){
     vec3 C=texelFetch(plane3,ivec2(4,i),0).xyz;
     i++;
     vec3 n=normalize(cross(B-A,C-A)),hn=vec3(0);
+    vec3 n0=normalize(cross(B-A,n)),n1=normalize(cross(C-B,n)),n2=normalize(cross(A-C,n));
     float lo=0.,hi=FAR;
     cut(ro-A-n*b.w,rd,n,lo,hi,hn);cut(ro-A+n*b.w,rd,-n,lo,hi,hn);
     // A surviving bond is neither a new cut nor an air interface.
     // Cull by all three sides, but do not refract on an internal one.
     int joined=int(texelFetch(plane3,ivec2(3,i-1),0).w);
+    bool b0=(joined&1023)!=0,b1=(joined>>10)!=0,b2=texelFetch(plane3,ivec2(4,i-1),0).w!=0.;
     bool seam=false;
     float prev=lo;
-    cut(ro-A,rd,normalize(cross(B-A,n)),lo,hi,hn);
-    if(lo>prev)seam=(joined&1023)!=0;
+    cut(ro-A,rd,n0,lo,hi,hn);
+    if(lo>prev)seam=b0;
     prev=lo;
-    cut(ro-B,rd,normalize(cross(C-B,n)),lo,hi,hn);
-    if(lo>prev)seam=(joined>>10)!=0;
+    cut(ro-B,rd,n1,lo,hi,hn);
+    if(lo>prev)seam=b1;
     prev=lo;
-    cut(ro-C,rd,normalize(cross(A-C,n)),lo,hi,hn);
-    if(lo>prev)seam=texelFetch(plane3,ivec2(4,i-1),0).w!=0.;
-    if(!seam && lo>EPS&&lo<hi&&lo<hit){norm=hn;leaf=i-1;hit=lo;}
+    cut(ro-C,rd,n2,lo,hi,hn);
+    if(lo>prev)seam=b2;
+    if(!seam && lo>EPS&&lo<hi&&lo<hit){
+      norm=hn;leaf=i-1;hit=lo;
+      if(primary){
+        vec3 qm=ro+.5*(lo+hi)*rd;
+        float mIn=b.w-abs(dot(qm-A,n));
+        if(!b0)mIn=min(mIn,-dot(qm-A,n0));
+        if(!b1)mIn=min(mIn,-dot(qm-B,n1));
+        if(!b2)mIn=min(mIn,-dot(qm-C,n2));
+        float inPx=-max(0.,mIn)/max(pxScale*lo,1.e-7);
+        hitEdge=abs(inPx)<2.2?inPx:9.;
+      }
+    }else if(primary){
+      float tm=clamp(.5*(lo+hi),EPS,hit);
+      if(tm>EPS && tm<hit){
+        vec3 qm=ro+tm*rd;
+        float df=abs(dot(qm-A,n))-b.w;
+        float d0=dot(qm-A,n0),d1=dot(qm-B,n1),d2=dot(qm-C,n2);
+        float dMax=max(max(df,d0),max(d1,d2));
+        bool onSeam=(b0&&d0>=dMax-1.e-5)||(b1&&d1>=dMax-1.e-5)||(b2&&d2>=dMax-1.e-5);
+        if(!onSeam && dMax>0.){
+          float outD=length(max(vec4(df,b0?0.:d0,b1?0.:d1,b2?0.:d2),0.));
+          float outPx=outD/max(pxScale*tm,1.e-7);
+          if(outPx<2.2 && outPx<missEdge)missEdge=outPx;
+        }
+      }
+    }
   }
+  if(primary)shardEdge=leaf>=0?hitEdge:missEdge;
   return hit;
 }
 vec3 densityNormal(vec3 q){
-  vec3 e=vec3(.82/512.,0,0);
-  vec3 g=vec3(fog(q-e.xyy)-fog(q+e.xyy),fog(q-e.yxy)-fog(q+e.yxy),fog(q-e.yyx)-fog(q+e.yyx))*u[10].xyz;
+  const float e=1.65/512.;
+  const vec2 k=vec2(1.,-1.);
+  vec3 g=-(k.xyy*fog(q+e*k.xyy)+k.yyx*fog(q+e*k.yyx)+k.yxy*fog(q+e*k.yxy)+k.xxx*fog(q+e*k.xxx));
+  if(u[4].w>.5){
+    vec3 wp=u[9].xyz+q/u[10].xyz;
+    vec3 lp=localDir(wp-glassPos);
+    float rad=length(lp.xz);
+    float lipDist=length(vec2(rad-u[12].x,lp.y-tall))-lip;
+    if(lipDist<2.5*wall && rad>1.e-4){
+      float collar=1.-smoothstep(.8*wall,2.5*wall,max(0.,lipDist));
+      vec3 worldTan=globalDir(vec3(-lp.z,0.,lp.x)/rad);
+      const float s=2.4*e;
+      vec3 dq=worldTan*s;
+      float gAz=(fog(q-dq)-fog(q+dq))*(2.*e/s)*.65;
+      g+=worldTan*(gAz-dot(g,worldTan))*(.82*collar);
+    }
+  }
+  g*=u[10].xyz;
   return g*inversesqrt(max(1.e-16,dot(g,g)));
 }
 // The supported layer has a single-valued top. Intersect it in world
@@ -801,7 +888,7 @@ vec3 loose(vec3 eye,vec3 d){
       after=intoWater?u[11].w:1.;
     }else{
       vec3 sn=vec3(0);
-      if(u[13].x>0.)dist=fragments(p,d,ground,norm,leaf);
+      if(u[13].x>0.)dist=fragments(p,d,ground,bounce==0,norm,leaf);
       if(u[4].w>.5){
         vec3 gn;
         float g=vessel(p,d,gn);
@@ -847,7 +934,9 @@ vec3 loose(vec3 eye,vec3 d){
     if(dot(q,q)<.01)d=r;
     else {
       float F=fresnel(before,after,-dot(norm,d));
-      vec3 reflected=env(r);
+      float px=2.*u[3].w*max(dist,.04)/u[1].w;
+      float rough=clamp(.06*float(bounce)+(piece>=0?1.6*px/max(wall,.01):piece==-2?specRough(p,dist,bounce,false):(!shallow?.16*px/max(u[14].w,.004):0.)),0.,.88);
+      vec3 reflected=env(r,rough);
       if(shallow && bounce==0){
         reflected=reflectedRoom(p,r);
         if(u[4].w>.5){
@@ -890,26 +979,23 @@ vec3 encodePlate(vec3 L){
 void main(){
   vec2 uv=2.*sensor()/vec2(u[0].w,u[1].w)-1.;
   vec3 d=normalize(u[1].xyz+u[2].xyz*u[2].w*uv.x+u[3].xyz*u[3].w*uv.y);
-#ifdef CONTAINED
   float glassEdge=silhouette(u[0].xyz,d);
-  vec3 color=trace(u[0].xyz,d);
-#else
-  vec3 color=loose(u[0].xyz,d);
-#endif
-
-  float coverage=1.;
 #ifdef CONTAINED
+  vec3 color=trace(u[0].xyz,d);
   float width=max(.000001,fwidth(signedLevel));
   float rearWidth=max(.000001,fwidth(rearLevel));
-  float distancePx=abs(signedLevel)<.02 && width<.04?signedLevel/width:9.;
-  if(abs(rearLevel)<.02 && rearWidth<.04 && abs(rearLevel)<abs(distancePx)*rearWidth)
+  float distancePx=abs(signedLevel)<.045 && width<.065?signedLevel/width:9.;
+  if(abs(rearLevel)<.045 && rearWidth<.065 && abs(rearLevel)<abs(distancePx)*rearWidth)
     distancePx=rearLevel/rearWidth;
   if(abs(glassEdge)<abs(distancePx))distancePx=glassEdge;
-  coverage=clamp(.5+.25*distancePx,0.,1.);
+  float coverage=clamp(.5+.25*distancePx,0.,1.);
 #else
+  vec3 color=loose(u[0].xyz,d);
   float width=fwidth(signedLevel);
-  if(width>1.e-8 && width<.004 && abs(signedLevel)<2.*width)
-    coverage=clamp(.5+.25*signedLevel/width,0.,1.);
+  float distancePx=width>1.e-8 && width<.035 && abs(signedLevel)<2.4*width?signedLevel/width:9.;
+  if(abs(glassEdge)<abs(distancePx))distancePx=glassEdge;
+  if(abs(shardEdge)<abs(distancePx))distancePx=shardEdge;
+  float coverage=clamp(.5+.25*distancePx,0.,1.);
 #endif
   pixel=vec4(encodePlate(color*1.03),coverage);
 }

@@ -51,29 +51,29 @@ export const LOOK = deepFreeze({
   },
 
   studio: {
-    wall: hex('#557687'),
-    floorNear: hex('#7D9EAD'),
-    /** The floor colour reaches the wall colour between these distances from the tank. */
-    floorBlendStart: 0.52,
-    floorBlendEnd: 2.45,
+    wall: hex('#000000'),
+    floorNear: hex('#060B10'),
+    /** The floor colour reaches the pure #000000 darkroom boundary between these distances from the tank. */
+    floorBlendStart: 0.18,
+    floorBlendEnd: 1.55,
     /** Contact shadow under the plinth, shifted to the right and back: strength and falloff 1/m. */
     shadowOffset: [0.032, 0.018],
-    shadowTight: 0.50,
+    shadowTight: 0.62,
     shadowTightFalloff: 31.0,
-    shadowWide: 0.23,
+    shadowWide: 0.30,
     shadowWideFalloff: 3.5,
     /** Main light direction (towards the light). */
     keyLight: [-0.50, 0.83, -0.27],
     /** Long ceiling strip and upright softbox, visible in the materials' reflections. */
-    ceilingLight: { radiance: 2.35, center: [0.20, -3.30], half: [3.15, 0.24], soft: 0.27, scale: 1.0 },
-    uprightLight: { radiance: 1.12, center: [0.93, -0.73], half: [0.060, 1.10], soft: 0.23, scale: 3.2 },
+    ceilingLight: { radiance: 3.15, center: [0.20, -3.30], half: [3.15, 0.22], soft: 0.24, scale: 1.0 },
+    uprightLight: { radiance: 1.85, center: [0.93, -0.73], half: [0.055, 1.12], soft: 0.20, scale: 3.2 },
     /** Maximum distance of water caustics from the tank; their hue also carries inside the glass. */
-    causticReach: 0.64,
-    causticTint: hex('#C3F2FF'),
+    causticReach: 0.78,
+    causticTint: hex('#C8F4FF'),
   },
 
   plinth: {
-    color: hex('#8496A0'),
+    color: hex('#18222A'),
     /** How far the plinth extends past the tank on every side, and its height. */
     margin: 0.021,
     height: 0.039,
@@ -83,21 +83,21 @@ export const LOOK = deepFreeze({
   },
 
   glass: {
-    f0: 0.042,
+    f0: 0.044,
     ior: 1.52,
     thickness: 0.013,
     /** Transmission of one pane. */
     tint: [0.980, 0.995, 0.999],
     /** Width of the blue-green tinted seam at a pane edge. */
     edgeWidth: 0.0040,
-    edgeColor: hex('#7EE9FA'),
+    edgeColor: hex('#84EEFF'),
     /** Transmission of the edge line (it darkens what is behind it). */
     edgeTint: [0.055, 0.16, 0.21],
   },
 
   tiles: {
-    colorA: hex('#A1C9D8'),
-    colorB: hex('#466D7A'),
+    colorA: hex('#162834'),
+    colorB: hex('#0A131A'),
   },
 
   droplets: {
@@ -134,12 +134,12 @@ export const LOOK = deepFreeze({
   },
 
   obstacle: {
-    color: hex('#3F535F'),
-    ambient: 0.63,
-    diffuse: 0.57,
-    glossStrength: 0.34,
-    glossPower: 46.0,
-    rimColor: [0.04, 0.075, 0.094],
+    color: hex('#22303A'),
+    ambient: 0.42,
+    diffuse: 0.64,
+    glossStrength: 0.48,
+    glossPower: 54.0,
+    rimColor: [0.06, 0.12, 0.16],
   },
 
   outline: {

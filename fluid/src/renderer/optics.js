@@ -178,7 +178,17 @@ export class WaterLightMap {
   #rowMass = new Float32Array(WIDTH);
   #energy = new Float32Array(WIDTH * HEIGHT * CHANNELS);
   #pixels = new Uint8Array(WIDTH * HEIGHT * CHANNELS);
+  #admitted = new Uint8Array(WIDTH * HEIGHT * CHANNELS);
+  #cur32 = new Uint32Array(this.#pixels.buffer);
+  #prev32 = new Uint32Array(this.#admitted.buffer);
   #key = new KeyConvergence(this.#energy, this.#rows);
+  dirtyBoxes = new Int16Array(4 * 4);
+  dirtyCount = 0;
+
+  invalidateTexture() {
+    this.#admitted.fill(0);
+    this.#step = null;
+  }
 
   // Consume once, after spray has read the unpacked column heights.
   // The same 4 bytes carry density, shadow, column data and gain.
@@ -187,7 +197,47 @@ export class WaterLightMap {
     const gain = this.#key.update(this.#energy, tank, light, obstacles, capacity);
     for (let i = pixels.length - WIDTH * 4; i < pixels.length; i += 4) pixels[i + 2] = pixels[i + 3];
     for (let i = 0; i < gain.length; i++) pixels[4 * i + 3] = gain[i];
+
+    // Layer-2 4-band dirty rectangle diff against the GPU shadow buffer.
+    const cur32 = this.#cur32;
+    const prev32 = this.#prev32;
+    const boxes = this.#dirtyDiff(cur32, prev32);
+    this.dirtyCount = boxes;
     return pixels;
+  }
+
+  #dirtyDiff(cur32, prev32) {
+    const boxes = this.dirtyBoxes;
+    let count = 0;
+    const bandH = HEIGHT >> 2;
+    for (let b = 0; b < 4; b++) {
+      const yStart = b * bandH;
+      const yEnd = b === 3 ? HEIGHT : yStart + bandH;
+      let x0 = WIDTH, y0 = HEIGHT, x1 = -1, y1 = -1;
+      for (let y = yStart; y < yEnd; y++) {
+        const rowBase = y * WIDTH;
+        for (let x = 0; x < WIDTH; x++) {
+          const idx = rowBase + x;
+          const v = cur32[idx];
+          if (v !== prev32[idx]) {
+            prev32[idx] = v;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+          }
+        }
+      }
+      if (x1 >= x0) {
+        const o = count * 4;
+        boxes[o] = x0;
+        boxes[o + 1] = y0;
+        boxes[o + 2] = x1 - x0 + 1;
+        boxes[o + 3] = y1 - y0 + 1;
+        count++;
+      }
+    }
+    return count;
   }
 
   #step = null;
@@ -487,12 +537,67 @@ export class SprayVolume {
   #edges = new Int16Array(4 * BANDS);
   hasAirborne = false;
   pixels = new Uint8Array(CELLS);
+  #admitted = new Uint8Array(CELLS);
+  #cur32 = new Uint32Array(this.pixels.buffer);
+  #prev32 = new Uint32Array(this.#admitted.buffer);
+  #oldShown = extents();
+  dirtyBoxes = new Int16Array(DEPTH * 4);
+  dirtyCount = 0;
   // Normalized XY bounds of the filtered region, empty when min exceeds max.
   bounds = new Float32Array(4);
   // The same bounds for each band of rows, the floor band first.
   bands = emptyBands(new Float32Array(4 * BANDS));
   // Cell steps of the last update: the six blurs, the fall filter, the bytes.
   work = { filtered: 0, fallen: 0, written: 0 };
+
+  invalidateTexture() {
+    this.#admitted.fill(0);
+  }
+
+  #diffSlices(oldShown, curShown) {
+    const cur32 = this.#cur32;
+    const prev32 = this.#prev32;
+    const boxes = this.dirtyBoxes;
+    const wordsPerRow = WIDTH >> 2;
+    let count = 0;
+    for (let z = 0; z < DEPTH; z++) {
+      const rStart = z * HEIGHT;
+      const rEnd = rStart + HEIGHT;
+      let wx0 = wordsPerRow, ry0 = ROWS, wx1 = -1, ry1 = -1;
+      for (let r = rStart; r < rEnd; r++) {
+        const oLo = oldShown[2 * r], oHi = oldShown[2 * r + 1];
+        const nLo = curShown[2 * r], nHi = curShown[2 * r + 1];
+        const hasOld = oLo <= oHi;
+        const hasNew = nLo <= nHi;
+        if (!hasOld && !hasNew) continue;
+        const loByte = hasOld && hasNew ? Math.min(oLo, nLo) : (hasOld ? oLo : nLo);
+        const hiByte = hasOld && hasNew ? Math.max(oHi, nHi) : (hasOld ? oHi : nHi);
+        const wLo = Math.max(0, loByte >> 2);
+        const wHi = Math.min(wordsPerRow - 1, hiByte >> 2);
+        const rowWordBase = r * wordsPerRow;
+        for (let w = wLo; w <= wHi; w++) {
+          const idx = rowWordBase + w;
+          const v = cur32[idx];
+          if (v !== prev32[idx]) {
+            prev32[idx] = v;
+            if (w < wx0) wx0 = w;
+            if (w > wx1) wx1 = w;
+            if (r < ry0) ry0 = r;
+            if (r > ry1) ry1 = r;
+          }
+        }
+      }
+      if (wx1 >= wx0) {
+        const o = count * 4;
+        boxes[o] = wx0 * 4;
+        boxes[o + 1] = ry0;
+        boxes[o + 2] = (wx1 - wx0 + 1) * 4;
+        boxes[o + 3] = ry1 - ry0 + 1;
+        count++;
+      }
+    }
+    this.dirtyCount = count;
+  }
 
   update(positions, count, tank, pool, impactStrength = 0, impactX = 0, capacity = DERIVED_PARTICLES) {
     const field = this.#density;
@@ -525,9 +630,11 @@ export class SprayVolume {
     bounds[0] = bounds[1] = 1;
     bounds[2] = bounds[3] = 0;
     const bands = emptyBands(this.bands);
+    this.#oldShown.set(this.#shown);
     if (!count) {
       this.pixels.fill(0);
       vacate(this.#shown);
+      this.#diffSlices(this.#oldShown, this.#shown);
       return;
     }
     // Every pass below writes inside the extents of its input, grown by the
@@ -642,6 +749,7 @@ export class SprayVolume {
         if (y > edges[band + 3]) edges[band + 3] = y;
       }
     }
+    this.#diffSlices(this.#oldShown, shown);
     if (right < 0) return;
     // A linear lookup can see a texel up to one grid interval away.
     bounds[0] = (left - 1) / (WIDTH - 1);

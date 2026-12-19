@@ -1,4 +1,11 @@
 import { ShoreSun } from "./sun";
+import { readout as formatReadout } from "../reading";
+import {
+  acquireAquariusRuntimeBus,
+  type AquariusRuntimeBus,
+  type BeachLiquidLightFeed,
+  type SoftshellWorldBinding,
+} from "../../../shared/runtime-bus.mjs";
 // The D12 coastal worker owns the contact lattice. Gestures pick the current surface.
 // The optional cutaway observes the running machine independently of the beach view.
 
@@ -163,6 +170,13 @@ export interface BeachComputerController {
   getSnapshot(): BeachComputerSnapshot;
   waitForReady(timeoutMs?: number): Promise<boolean>;
   waitForSettledStage2(timeoutMs?: number): Promise<boolean>;
+  syncShellUi?(state: {
+    readout: string;
+    guide: string;
+    dock: string;
+    sunMinute: number;
+    computerVisible: boolean;
+  }): void;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -252,7 +266,19 @@ export class BeachComputerApp implements BeachComputerController {
 
   // Fixed 60 Hz computer loop + smooth 120 Hz lattice stepping cadence
   private rafId = 0;
-  private readonly display=window.__aquariusStage?.display;
+  private readonly stage = globalThis.window?.__aquariusStage;
+  private readonly display = this.stage?.display;
+  private runtimeBus: AquariusRuntimeBus | null = null;
+  private beachFeed: BeachLiquidLightFeed | null = null;
+  private shellWorld: SoftshellWorldBinding | null = null;
+  private lastFedLatGen = -1;
+  private pendingShellState: {
+    readout: string;
+    guide: string;
+    dock: string;
+    sunMinute: number;
+    computerVisible: boolean;
+  } | null = null;
   private cancelFrame():void {
     if(this.display)this.display.cancel(this.rafId);
     else cancelAnimationFrame(this.rafId);
@@ -289,6 +315,19 @@ export class BeachComputerApp implements BeachComputerController {
     this.sky.read(this.world,Date.now(),false);
     this.pool.bindContacts(this.world);
     this.beachCtx = this.pool.optics.attach(this.beachCanvas);
+    this.beachCtx.onWarm = () => {
+      if (this.running && !this.disposed && !this.paused && !this.machineHeld && this.pool.latticeReady && !this.scrub) {
+        if (!this.arrivalAnchored) {
+          this.arrivalAnchored = true;
+          this.targetStep = this.pool.simStep;
+          this.world.timeS = this.targetStep / LATTICE_HZ;
+        }
+        this.liveAnchorMs = performance.now();
+        this.liveAnchorStep = this.targetStep;
+        this.clearLiveSyncTimer();
+        this.scheduleLiveLatticePump();
+      }
+    };
     this.pool.onMachine = (ex,mod,bytes) => this.computer.bindMachine(ex,mod,bytes);
     this.pool.onCommit = state => this.computer.observe(state);
     this.syncStageLayoutAttr(false);
@@ -302,6 +341,119 @@ export class BeachComputerApp implements BeachComputerController {
     }
     window.addEventListener("resize", this.handleWindowResize, { passive: true });
     window.visualViewport?.addEventListener("resize", this.handleWindowResize, { passive: true });
+    if (typeof window !== "undefined") {
+      void this.initRuntimeBus();
+    }
+  }
+
+  private async initRuntimeBus(): Promise<void> {
+    const bus = await acquireAquariusRuntimeBus(this.stage, "./space");
+    if (!bus || this.disposed) return;
+    this.runtimeBus = bus;
+    bus.liquidlight.ensureLattice(this.backingW, this.backingH);
+    this.beachFeed = bus.liquidlight.createBeachFeed({
+      project: (dx, dz, depth) => this.projectShoreColumn(dx, dz, depth),
+      step: 4,
+    });
+    this.shellWorld = bus.shell.bindWorld({ program: "beach" });
+    this.lastFedLatGen = -1;
+    if (this.pendingShellState) {
+      this.syncShellUi(this.pendingShellState);
+    }
+  }
+
+  private camBasisKey = "";
+  private camBasis = new Float64Array(10);
+
+  private updateCamBasis(): void {
+    const key = `${this.world.camYaw}|${this.world.camPitch}|${this.world.camY}`;
+    if (key === this.camBasisKey) return;
+    this.camBasisKey = key;
+    const roX = -6.0;
+    const roY = this.world.camY;
+    const roZ = -7.2;
+    const d0x = 4.5 - roX;
+    const d0y = 0.35 - roY;
+    const d0z = 9.0 - roZ;
+    const d0Len = Math.hypot(d0x, d0y, d0z) || 1;
+    const n0x = d0x / d0Len;
+    const n0y = d0y / d0Len;
+    const n0z = d0z / d0Len;
+    const cy = Math.cos(this.world.camYaw);
+    const sy = Math.sin(this.world.camYaw);
+    const fw0x = n0x * cy + n0z * sy;
+    const fw0y = n0y;
+    const fw0z = -n0x * sy + n0z * cy;
+    const rtLen = Math.hypot(-fw0z, fw0x) || 1;
+    const rtx = -fw0z / rtLen;
+    const rtz = fw0x / rtLen;
+    const up0x = -rtz * fw0y;
+    const up0y = rtz * fw0x - rtx * fw0z;
+    const up0z = rtx * fw0y;
+    const cp = Math.cos(this.world.camPitch);
+    const sp = Math.sin(this.world.camPitch);
+    let fwx = fw0x * cp + up0x * sp;
+    let fwy = fw0y * cp + up0y * sp;
+    let fwz = fw0z * cp + up0z * sp;
+    const fwLen = Math.hypot(fwx, fwy, fwz) || 1;
+    fwx /= fwLen;
+    fwy /= fwLen;
+    fwz /= fwLen;
+    const b = this.camBasis;
+    b[0] = roY;
+    b[1] = fwx;
+    b[2] = fwy;
+    b[3] = fwz;
+    b[4] = rtx;
+    b[5] = rtz;
+    b[6] = -rtz * fwy;
+    b[7] = rtz * fwx - rtx * fwz;
+    b[8] = rtx * fwy;
+  }
+
+  private projectShoreColumn(
+    dx: number,
+    dz: number,
+    depth: number,
+  ): { x: number; y: number; depth: number } | null {
+    const w = this.backingW;
+    const h = this.backingH;
+    if (w < 1 || h < 1) return null;
+    this.updateCamBasis();
+    const b = this.camBasis;
+    const wx = this.pool.latticeX0 + dx + 0.05;
+    const wz = this.pool.latticeZ0 + dz + 0.05;
+    const wy = Math.max(-0.075 * wz, this.world.tideM) + depth * 0.5;
+    const vx = wx + 6.0;
+    const vy = wy - b[0];
+    const vz = wz + 7.2;
+    const cz = vx * b[1] + vy * b[2] + vz * b[3];
+    if (!(cz > 0.05)) return null;
+    const inv = 1 / (0.72 * cz);
+    const ndcX = (vx * b[4] + vz * b[5]) * inv;
+    const ndcY = (vx * b[6] + vy * b[7] + vz * b[8]) * inv;
+    const devX = 0.5 * (ndcX * h + w);
+    const devY = 0.5 * (h - ndcY * h);
+    if (devX < -32 || devX > w + 32 || devY < -32 || devY > h + 32) return null;
+    return { x: devX, y: devY, depth: cz };
+  }
+
+  syncShellUi(state: {
+    readout: string;
+    guide: string;
+    dock: string;
+    sunMinute: number;
+    computerVisible: boolean;
+  }): void {
+    this.pendingShellState = state;
+    if (!this.shellWorld) return;
+    const stateKey = `${state.readout}\n${state.guide}\n${state.dock}|${state.sunMinute}|${state.computerVisible}`;
+    this.shellWorld.sync(stateKey, {
+      readout: state.readout,
+      guide: state.guide,
+      dock: state.dock,
+      drawer: state.computerVisible,
+    });
   }
 
   private readonly handleWindowResize = (): void => {
@@ -346,6 +498,7 @@ export class BeachComputerApp implements BeachComputerController {
 
   private scheduleLiveLatticePump(): void {
     if (!this.running || this.machineHeld || this.disposed || this.paused || !this.pool.latticeReady || this.pool.simBusy) return;
+    if (!this.arrivalAnchored && !this.beachCtx.warmReady) return;
     const now = performance.now();
     if (!this.arrivalAnchored) {
       this.arrivalAnchored = true;
@@ -405,7 +558,7 @@ export class BeachComputerApp implements BeachComputerController {
       return;
     }
     if (!this.paused && this.pool.latticeReady) {
-      if (!this.arrivalAnchored) {
+      if (!this.arrivalAnchored && this.beachCtx.warmReady) {
         this.arrivalAnchored = true;
         this.targetStep = this.pool.simStep;
         this.world.timeS = this.targetStep / LATTICE_HZ;
@@ -481,6 +634,11 @@ export class BeachComputerApp implements BeachComputerController {
     this.resizeObserver = null;
     window.removeEventListener("resize", this.handleWindowResize);
     window.visualViewport?.removeEventListener("resize", this.handleWindowResize);
+    this.beachFeed?.clear();
+    this.beachFeed = null;
+    this.shellWorld?.dispose();
+    this.shellWorld = null;
+    this.runtimeBus = null;
     this.pool.dispose();
     this.computer.dispose();
   }
@@ -533,6 +691,10 @@ export class BeachComputerApp implements BeachComputerController {
     if (changed) {
       this.pool.invalidatePlate();
       this.computer.resize();
+      if (this.runtimeBus) {
+        this.runtimeBus.liquidlight.ensureLattice(this.backingW, this.backingH);
+        this.lastFedLatGen = -1;
+      }
     }
   }
 
@@ -916,7 +1078,30 @@ export class BeachComputerApp implements BeachComputerController {
   }
 
   private emitSnapshot(): void {
-    this.onDock?.(this.getDockSnapshot());
+    if (this.onDock) {
+      this.onDock(this.getDockSnapshot());
+    } else if (this.shellWorld) {
+      const s = this.getDockSnapshot();
+      const minute = Math.floor(s.sunMinute);
+      const t = s.timeS - 5.25;
+      const mag = Math.abs(t).toFixed(1);
+      const clock = (t < 0 && mag !== "0.0" ? "−" : "") + mag + " s";
+      const text = formatReadout(
+        s.plateWidth,
+        s.plateHeight,
+        s.fps,
+        s.workMs,
+        s.timeDirection < 0 || t < 0 ? clock : "",
+        s.paused,
+      );
+      this.syncShellUi({
+        readout: text,
+        guide: "",
+        dock: `${s.computerVisible}|${s.timeDirection}|${s.paused}|${s.lightingPreset}|${s.cameraPreset}|${s.sunLive}`,
+        sunMinute: minute,
+        computerVisible: s.computerVisible,
+      });
+    }
     this.onSnapshot?.(this.getSnapshot());
   }
 
@@ -1176,6 +1361,16 @@ export class BeachComputerApp implements BeachComputerController {
 
     this.advanceHands(nowMs);
     this.pool.publishDue();
+    if (this.runtimeBus && this.beachFeed) {
+      const latGen = this.pool.latticeGen;
+      const advanced = latGen > 0 && latGen !== this.lastFedLatGen;
+      if (advanced) {
+        this.lastFedLatGen = latGen;
+        const skin = this.pool.publishedSkin();
+        if (skin) this.beachFeed.update(skin);
+      }
+      this.runtimeBus.liquidlight.stepFrame(advanced ? 1 : 0);
+    }
     this.computer.present();
     if (nowMs - this.lastFrameMs >= 500) {
       const frames = this.pool.framesRendered;

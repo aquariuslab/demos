@@ -163,12 +163,12 @@ SS_EXPORT uint32_t ss_future_recent(uint32_t offset){
 }
 SS_EXPORT const Future *ss_future_read(uint32_t id){return ticket(id);}
 
-/* Up to four of the existing coarse samples become alternate endpoint hints
- * only when time first branches. Invalidation loses no path, mark or
- * geometry. A hint can never be used as another path's basis. */
+/* Up to four dedicated branch hints are kept outside the 16 coarse samples
+ * when time branches. Invalidation loses no path, mark or geometry, and
+ * coarse_limit stays at all 16 coarse cells. */
 static unsigned next_hint;
 static Sample *find_hint(uint32_t id){
-    for(unsigned i=coarse_limit;i<COARSE;i++)if(far_axis[i].at==-1.-id)return far_axis+i;
+    for(unsigned i=0;i<4;i++)if(hint_axis[i].at==-1.-id)return hint_axis+i;
     return 0;
 }
 SS_EXPORT uint32_t ss_future_save(double first_at,double count){
@@ -189,13 +189,8 @@ SS_EXPORT uint32_t ss_future_save(double first_at,double count){
     if(count>0 && !find_hint(f->id)){
         Sample *p=locate(count);
         if(p){
-            // Four separate branches can be at the same instant. Borrow
-            // slots on demand. The first 12 coarse cells remain available.
-            unsigned i=coarse_limit>COARSE-4 ? --coarse_limit : COARSE-1-(next_hint++%4);
-
-            if(p!=far_axis+i)store_sample(far_axis+i,-1.-f->id,p->slab);
-            else p->at=-1.-f->id;
-
+            unsigned i=next_hint++%4;
+            store_sample(hint_axis+i,-1.-f->id,p->slab);
         }
     }
     return f->id;
@@ -243,7 +238,8 @@ SS_EXPORT int ss_future_take(uint32_t id,double from,double common,int hot){
     return 1;
 }
 static void reset_paths(void){
-    tip=0;latest=original=revision=0;next_hint=0;coarse_limit=COARSE;
+    tip=0;latest=original=revision=0;next_hint=0;
+    for(unsigned i=0;i<4;i++)hint_axis[i].at=-1;
     __builtin_memset(by_coordinate,0,sizeof by_coordinate);
 }
 

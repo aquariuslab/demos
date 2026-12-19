@@ -40,11 +40,11 @@ static void shore_stamp(BrLatP *p,const BrWorldState *ws,uint32_t j,
     if(ws->footprints[j].depth==0 || b.x1<=b.x0 || b.z1<=b.z0)return;
     int32_t relief[256];
     const bool local=(b.x1-b.x0)*(b.z1-b.z0)<=256;
-    if(sign<0)ss_drop_bed[j].prepare(p,ws->footprints+j);
+    SsDropBed *drop=sign<0?&ss_drop_bed(p,ws->footprints+j):nullptr;
     const auto lobe=[&](int x,int z) {
         float dh=0;
         if(sign<0){
-            dh=-ws->footprints[j].depth*keep*ss_drop_bed[j].at(x,z);
+            dh=-ws->footprints[j].depth*keep*drop->at(x,z);
             return -(int32_t)floorf(dh*BR_LAT_Q+.5f);
         }
         for(int v=0;v<2;v++)for(int u=0;u<2;u++){

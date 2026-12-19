@@ -4,7 +4,8 @@
 // (or transferable fallback), renders strictly lane-count-independent row bands (with 1-row AA halo),
 // and writes RGBA8 strips directly into sharedRgba (or recyclable transferable ArrayBuffer ring).
 
-const MAX_FOOTPRINTS = 64;
+const MAX_FOOTPRINTS = 128;
+const MAX_RIPPLES = 64;
 const REC_BYTES = 512 * 256 * 8 * 4;
 const MAX_RECYCLED_BUFFERS = 4;
 
@@ -71,7 +72,7 @@ function loadWorld(world, seedLo, seedHi, fpKeep) {
     const f = fps[i];
     ex.ss_beach_set_footprint(i, f.x, f.z, f.radius, f.depth);
   }
-  for (let i = 0; i < rips.length && i < 12; i++) {
+  for (let i = 0; i < rips.length && i < MAX_RIPPLES; i++) {
     const r = rips[i];
     ex.ss_beach_set_ripple(i, r.x, r.z, r.t0, r.amp);
   }

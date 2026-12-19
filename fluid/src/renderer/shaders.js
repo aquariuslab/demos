@@ -238,6 +238,7 @@ vec3 trace(vec3 ro, vec3 rd) {
       float delta = wet * (inner - F);
       float change = convergence(p.xy / uTank.xy) - 1.0;
       col += (delta + wet * (inner - air) * change) * paneReflection;
+      col += wet * max(change, 0.0) * ${vec(look.studio.causticTint)} * 0.12 * (1.0 - F);
       thr *= 1.0 - delta / (1.0 - F);
     }
   }
@@ -392,7 +393,7 @@ export function pointFragment(material) {
     float through = smoothstep(-0.33, 0.34, transmission.y + 0.34 * transmission.x);
     vec3 clear = mix(${vec(material.rim)}, ${vec(material.core)}, 0.16 + 0.67 * through);
     float fresnel = 0.020 + 0.980 * pow(1.0 - n.z, 5.0);
-    vec3 studio = mix(vec3(0.16, 0.26, 0.30), vec3(0.91, 0.97, 1.0),
+    vec3 studio = mix(vec3(0.02, 0.05, 0.08), vec3(0.93, 0.98, 1.0),
       smoothstep(-0.40, 0.42, reflected.y));
     float highlight = pow(max(dot(reflected, vKey), 0.0), 13.0);
     vec3 bounce = normalize(vec3(0.66, -0.42, 0.55));

@@ -7,6 +7,7 @@ import { NativePlate, type PlateMachine } from "./nativePlate";
 import {
   ADDRESSABLE_PARTICLES,
   MAX_FOOTPRINTS,
+  MAX_RIPPLES,
   LATTICE_HZ,
   type BeachWorldState,
 } from "./presets";
@@ -1036,13 +1037,28 @@ export class SoftspaceBeachPool {
       const f = fps[i];
       q.ss_beach_set_footprint(i, f.x, f.z, f.radius, f.depth);
     }
-    for (let i = 0; i < rips.length && i < 12; i++) {
+    for (let i = 0; i < rips.length && i < MAX_RIPPLES; i++) {
       const r = rips[i];
       q.ss_beach_set_ripple(i, r.x, r.z, r.t0, r.amp);
     }
     q.ss_beach_set_seed(Number(seed & 0xffffffffn) >>> 0, Number((seed >> 32n) & 0xffffffffn) >>> 0);
     new Float32Array(q.memory.buffer, q.ss_beach_fp_keep_ptr(), MAX_FOOTPRINTS).set(this.fpKeep);
     return q;
+  }
+
+  get latticeGen(): number { return this.latGen; }
+  get latticeX0(): number { return this.latX0; }
+  get latticeZ0(): number { return this.latZ0; }
+
+  publishedSkin(): Float32Array | null {
+    if (this.latGen <= 0) return null;
+    const words = 512 * 256 * 4;
+    if (this.sharedRec) {
+      return new Float32Array(this.sharedRec, this.recOffsets[this.latRecSlot], words);
+    }
+    const v = this.latestRecCopy;
+    if (!v || v.byteLength !== REC_BYTES) return null;
+    return new Float32Array(v.buffer, v.byteOffset, words);
   }
 
   /** Read one water column from the last published reconstruction.

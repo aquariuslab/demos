@@ -826,7 +826,7 @@ export class FluidKernel {
   private warm(index:number):void{
     const host=this.wasmSim!;
     if(index<=0 || index>this.extent || host.ss_visit_at(index))return;
-    const base=host.ss_visit_floor(index);
+    let base=host.ss_visit_floor(index);
     host.ss_visit_enter(this.peakMarks);
     try{
       this.refresh();
@@ -836,6 +836,10 @@ export class FluidKernel {
         d.bindMachine(host,undefined,this.materialWords);
       }
       this.decoder.refresh();
+      if(host.ss_visit_n2_floor){
+        const n2=host.ss_visit_n2_floor(index);
+        if(n2>base)base=n2;
+      }
       this.reconstruct(base,index);
     }finally{ host.ss_visit_leave(); }
   }

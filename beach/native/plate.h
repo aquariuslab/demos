@@ -8,9 +8,9 @@ typedef struct {
     float lens[128];
     uint32_t count;
     struct { uint32_t ptr, width, height, depth, channels, linear; } plane[4];
-    // 48 extra contact roots, two masks and eight conservative bounds.
+    // 112 extra contact roots, two masks, 16 bounds and 16 extra optical ripples.
     // The original 612-byte prefix is still the entire short command.
-    float extra[58*4];
+    float extra[146*4];
 } OpticalCommand;
 static_assert(__builtin_offsetof(OpticalCommand,extra)==612);
 static OpticalCommand plate;

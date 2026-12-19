@@ -452,6 +452,7 @@ export class NativePlate {
       const planes=free?cmd[0]:2;
       const sampled=this.usedPlanes.get(selected)!;
       for(let i=0;i<planes;i++){
+        if(i===4 && selected===this.direct)continue;
         if(!(sampled&(1<<i)))continue;
         if(i===4 && selected===this.loose && this.pages){
           const n=lens[39]===1 ? lens[63] : 0;
@@ -512,7 +513,7 @@ export class NativePlate {
       const spans=this.wake.get(selected);
       if(!reset && spans && ex.ss_plate_wake){
         const ptr=ex.ss_plate_wake(this.imageX-this.borderX,this.imageY-this.borderY,w,h,rows);
-        const data=new Float32Array(buf,ptr,129);
+        const data=new Float32Array(buf,ptr,257);
         const n=data[0];
         // A cropped backing field has a different origin from the glass.
         // Only reuse its normalized spans when both address spaces agree.

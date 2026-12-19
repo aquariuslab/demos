@@ -1,6 +1,7 @@
 import type { WaterComputerController, WaterDockSnapshot } from "./engine/WaterComputerApp";
 import { DOCK_BUTTONS, type DockAction, type DockButtonSpec } from "./icons";
 import { power, readout, SEP } from "./reading";
+import { N3A } from "../../shared/runtime-bus.mjs";
 
 export interface InstrumentUiMount {
   readonly dockEl: HTMLElement;
@@ -78,7 +79,7 @@ export function mountInstrumentUi(
   let lastRead=-Infinity,details=false,wasNegative=false,held=false;
   // A new rod scale changes nothing a glance can see, so its tier is said
   // beneath the reading for a moment.
-  let lastTier=-1,tierUntil=0;
+  let lastTier=-1,tierUntil=0,lastShellKey="";
   const ring=document.createElement("div");
   ring.id="water-return";
   ring.hidden=true;
@@ -146,6 +147,23 @@ export function mountInstrumentUi(
     setAttr("container", "aria-label", labelFor(specs.get("container")!, s));
     setAttr("scale", "data-scale", String(s.scaleTier));
     setAttr("scale", "aria-label", labelFor(specs.get("scale")!, s));
+    const dockSummary = `${s.containerForm}|${s.scaleLabel}|${s.timeDirection}|${s.paused ? 1 : 0}|${s.computerVisible ? 1 : 0}`;
+    const readoutText = reading.textContent ?? "";
+    const guideText = guide.textContent ?? "";
+    const shellKey = `${readoutText}\n${guideText}\n${dockSummary}`;
+    if (shellKey !== lastShellKey) {
+      lastShellKey = shellKey;
+      controller.syncShellUi?.(
+        shellKey,
+        {
+          readout: readoutText,
+          guide: guideText,
+          dock: dockSummary,
+          drawer: s.computerVisible,
+        },
+        s.paused || s.fps === 0 ? N3A.PHASE_TRACK : N3A.DELTA_COMMIT,
+      );
+    }
   }
 
   function run(action: DockAction): void {

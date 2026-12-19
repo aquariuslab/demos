@@ -41,10 +41,10 @@ vessel.o: softspace_vessel12_wasm.c machine.h
 coast.pic.o: $(WASM_OBJ)
 	@set -e; dir=$$(mktemp -d); trap 'rm -f "$$dir/browser_records.inc"; rmdir "$$dir"' EXIT; \
 	node wasm_layout.mjs > "$$dir/browser_records.inc"; \
-	$(CLANG) $(WASM_CXXFLAGS) -I. -I"$$dir" -fPIC -c $(WASM_SRC) -o $@
+	$(CLANG) $(WASM_CXXFLAGS) -Os -flto -I. -I"$$dir" -fPIC -c $(WASM_SRC) -o $@
 
 vessel.pic.o: softspace_vessel12_wasm.c machine.h
-	$(CLANG) --target=wasm32 -std=c11 -DSS_BEACH -ffp-contract=off -O3 -msimd128 -mbulk-memory -matomics -fno-builtin -nostdlib -Wall -Wextra -Werror -fPIC -c $< -o $@
+	$(CLANG) --target=wasm32 -std=c11 -DSS_BEACH -ffp-contract=off -Os -flto -msimd128 -mbulk-memory -matomics -fno-builtin -nostdlib -Wall -Wextra -Werror -fPIC -c $< -o $@
 
 $(SHARED_OUT): coast.pic.o vessel.pic.o check_region.mjs ../src/engine/shoreLink.js Makefile
 	mkdir -p ../public/space

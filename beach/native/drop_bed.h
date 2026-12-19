@@ -111,4 +111,48 @@ struct SsDropBed {
         return mass>0.f?wet/mass:0.f;
     }
 };
-static SsDropBed ss_drop_bed[BR_MAX_FOOTPRINTS];
+static uint64_t ss_drop_bed_valid = 0ULL;
+static uint64_t ss_drop_bed_ref = 0ULL;
+static uint32_t ss_drop_bed_hand = 0u;
+struct SsDropBedCache {
+    SsDropBed slots[64];
+    SsDropBed &operator()(const BrLatP *p,const BrFootprint *f){
+        const uint32_t h = uint32_t(int(f->x*2048.f))*0x85ebca6bu
+                         ^ uint32_t(int(f->z*2048.f))*0xc2b2ae35u
+                         ^ uint32_t(int(f->radius*4096.f))*0x9e3779b9u;
+        const uint32_t base = (h ^ (h >> 16u) ^ (h >> 24u)) & 63u;
+        for(uint32_t k=0u;k<64u;k++){
+            const uint32_t idx=(base+k)&63u;
+            const uint64_t bit=1ULL<<idx;
+            if((ss_drop_bed_valid&bit) &&
+               slots[idx].x==f->x && slots[idx].z==f->z &&
+               slots[idx].r==f->radius &&
+               slots[idx].ox==p->x0 && slots[idx].oz==p->z0){
+                ss_drop_bed_ref|=bit;
+                return slots[idx];
+            }
+        }
+        uint32_t victim=base;
+        if(ss_drop_bed_valid==~0ULL){
+            for(;;){
+                const uint32_t idx=ss_drop_bed_hand&63u;
+                ss_drop_bed_hand=(idx+1u)&63u;
+                const uint64_t bit=1ULL<<idx;
+                if(ss_drop_bed_ref&bit)ss_drop_bed_ref&=~bit;
+                else{victim=idx;break;}
+            }
+        }else if(ss_drop_bed_valid&(1ULL<<victim)){
+            for(uint32_t k=0u;k<64u;k++){
+                const uint32_t idx=(base+k)&63u;
+                if(!(ss_drop_bed_valid&(1ULL<<idx))){victim=idx;break;}
+            }
+        }
+        ss_drop_bed_valid|=(1ULL<<victim);
+        ss_drop_bed_ref|=(1ULL<<victim);
+        slots[victim].r=-1.f;
+        slots[victim].prepare(p,f);
+        return slots[victim];
+    }
+};
+static SsDropBedCache ss_drop_bed;
+static_assert(sizeof(ss_drop_bed)==64*sizeof(SsDropBed));

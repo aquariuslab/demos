@@ -118,6 +118,89 @@ static Field *part(unsigned n){
     field={(uint32_t)(uintptr_t)src,(unsigned)r.x,(unsigned)r.y,(unsigned)r.w,(unsigned)r.h};
     return &field;
 }
+
+static constexpr int dirty_rows=8,dirty_cols=8;
+static_assert(height%dirty_rows==0 && width%dirty_cols==0);
+static constexpr int dirty_strips=height/dirty_rows+2,dirty_tiles=width/dirty_cols;
+static uint64_t uploaded_hash[2][dirty_strips][dirty_tiles];
+static uint32_t uploaded_gen[2][dirty_strips][dirty_tiles];
+static Cut dirty_work[dirty_strips];
+static int dirty_length=0;
+static uint32_t dirty_gen=0u;
+
+static inline void bump_dirty_gen(){
+    if(dirty_gen==0u)dirty_gen=1u;
+    if(++dirty_gen==0u){
+        dirty_gen=1u;
+        __builtin_memset(uploaded_gen,0,sizeof(uploaded_gen));
+    }
+}
+
+static inline uint64_t hash_tile(const uint32_t *base,int stride_words,int tile_words,int rows_n){
+    uint64_t h0=0x9e3779b97f4a7c15ULL^(uint64_t)rows_n;
+    uint64_t h1=0xc2b2ae3d27d4eb4fULL^(uint64_t)tile_words;
+    for(int r=0;r<rows_n;r++){
+        const uint32_t *row=base+r*stride_words;
+        for(int k=0;k<tile_words;k+=4){
+            uint64_t a,b;
+            __builtin_memcpy(&a,row+k,8);
+            __builtin_memcpy(&b,row+k+2,8);
+            h0=(h0^a)*0xbf58476d1ce4e5b9ULL;
+            h1=(h1^b)*0x94d049bb133111ebULL;
+        }
+    }
+    h0^=(h1>>29)^(h1<<35);
+    h0=(h0^(h0>>30))*0xbf58476d1ce4e5b9ULL;
+    h0=(h0^(h0>>27))*0x94d049bb133111ebULL;
+    return h0^(h0>>31);
+}
+
+static int dirty_select(unsigned i,bool fresh){
+    if((i!=0 && i!=2) || !tracked || !br_planes)return -1;
+    if(dirty_gen==0u)dirty_gen=1u;
+    const unsigned p_idx=i/2;
+    if(fresh)__builtin_memset(uploaded_gen[p_idx],0,sizeof(uploaded_gen[p_idx]));
+    const auto &p=plate.plane[i];
+    const int ch=(int)p.channels;
+    const uint32_t *plane_words=(const uint32_t *)(uintptr_t)p.ptr;
+    const int stride_words=width*ch;
+    const int tile_words=dirty_cols*ch;
+    dirty_length=0;
+    for(int b=0;b<dirty_strips;b++){
+        const int y=b==0?0:b==1?1:b==dirty_strips-1?height-1:(b-1)*dirty_rows;
+        const int end=b==0?1:b==dirty_strips-1?height:b==dirty_strips-2?height-1:b*dirty_rows;
+        const Span vis=interval(y,end);
+        if(vis.hi<=vis.lo)continue;
+        const int tx0=vis.lo/dirty_cols;
+        const int tx1=(vis.hi+dirty_cols-1)/dirty_cols;
+        const int sh=end-y;
+        int d0=-1,d1=-1;
+        for(int tx=tx0;tx<tx1;tx++){
+            if(uploaded_gen[p_idx][b][tx]==dirty_gen)continue;
+            const uint32_t *base=plane_words+(y*width+tx*dirty_cols)*ch;
+            const uint64_t h=hash_tile(base,stride_words,tile_words,sh);
+            if(uploaded_gen[p_idx][b][tx]!=0u && uploaded_hash[p_idx][b][tx]==h){
+                uploaded_gen[p_idx][b][tx]=dirty_gen;
+                continue;
+            }
+            uploaded_hash[p_idx][b][tx]=h;
+            uploaded_gen[p_idx][b][tx]=dirty_gen;
+            if(d0<0)d0=tx;
+            d1=tx+1;
+        }
+        if(d0<0)continue;
+        const int rx=d0*dirty_cols,rw=(d1-d0)*dirty_cols;
+        if(dirty_length){
+            auto &prev=dirty_work[dirty_length-1];
+            if(prev.x==rx && prev.w==rw && prev.y+prev.h==y){
+                prev.h=end-prev.y;
+                continue;
+            }
+        }
+        dirty_work[dirty_length++]={rx,y,rw,sh};
+    }
+    return dirty_length;
+}
 }
 SS_EXPORT int ss_plate_select(unsigned plane,unsigned fresh){
     return aperture::select(plane,fresh!=0);
@@ -127,4 +210,10 @@ SS_EXPORT aperture::Field *ss_plate_part(unsigned n){return aperture::part(n);}
 // packed consumers retain the existing contiguous part contract.
 SS_EXPORT const aperture::Cut *ss_plate_cut(unsigned n){
     return n<(unsigned)aperture::length ? aperture::work+n : nullptr;
+}
+SS_EXPORT int ss_plate_dirty_select(unsigned plane,unsigned fresh){
+    return aperture::dirty_select(plane,fresh!=0);
+}
+SS_EXPORT const aperture::Cut *ss_plate_dirty_cut(unsigned n){
+    return n<(unsigned)aperture::dirty_length ? aperture::dirty_work+n : nullptr;
 }

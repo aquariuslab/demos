@@ -20,6 +20,15 @@ import {
   type ScaleTierIndex,
 } from "./hilbertProbe";
 import { SoftspaceOpticsPool, type OpticsBackendKind } from "./opticsPool";
+import {
+  acquireAquariusRuntimeBus,
+  N3A,
+} from "../../../shared/runtime-bus.mjs";
+import { power, readout, SEP } from "../reading";
+
+type RuntimeBus = NonNullable<Awaited<ReturnType<typeof acquireAquariusRuntimeBus>>>;
+type WaterFeed = ReturnType<RuntimeBus["liquidlight"]["createWaterFeed"]>;
+type ShellBinding = ReturnType<RuntimeBus["shell"]["bindWorld"]>;
 
 export type {
   ComputerBackendKind,
@@ -161,6 +170,15 @@ export interface WaterComputerController {
   getDockSnapshot(): WaterDockSnapshot;
   getSnapshot(): WaterComputerSnapshot;
   waitForOpticsReady(timeoutMs?: number): Promise<boolean>;
+  syncShellUi?(
+    stateKey: string,
+    payload: { readout: string; guide: string; dock: string; drawer: boolean },
+    wakeMode?: number,
+  ): boolean;
+  getRuntimeLedger?(): {
+    liquidlight: ReturnType<RuntimeBus["liquidlight"]["stats"]> | null;
+    softshell: ReturnType<RuntimeBus["shell"]["stats"]> | null;
+  };
 }
 
 type PointerMode = "none" | "shell_grab" | "orbit" | "touch_field";
@@ -278,7 +296,201 @@ export class WaterComputerApp implements WaterComputerController {
 
   // Loop, fixed 60 Hz accumulator & FPS metrology
   private rafId = 0;
-  private readonly display=window.__aquariusStage?.display;
+  private readonly stage = typeof window !== "undefined" ? window.__aquariusStage : undefined;
+  private readonly display = this.stage?.display;
+  private runtimeBus: RuntimeBus | null = null;
+  private waterFeed: WaterFeed | null = null;
+  private shellBinding: ShellBinding | null = null;
+  private busLoading = false;
+  private hasExternalUi = false;
+  private pendingShellSync: {
+    key: string;
+    payload: { readout: string; guide: string; dock: string; drawer: boolean };
+    wakeMode: number;
+  } | null = null;
+  private inShellRewind = false;
+  private readonly futureBranches = new Map<number, number>();
+  private lastFeedStep = NaN;
+  private liquidlightSettled = false;
+  private pendingRewindSteps = 0;
+
+  private camEx = 0;
+  private camEy = 0.48;
+  private camEz = 3.15;
+  private camFx = 0;
+  private camFy = 0;
+  private camFz = -1;
+  private camRx = 1;
+  private camRy = 0;
+  private camRz = 0;
+  private camUx = 0;
+  private camUy = 1;
+  private camUz = 0;
+  private camInvU = 1 / 0.55;
+  private camInvV = 1 / 0.55;
+  private camW = 1440;
+  private camH = 900;
+
+  private updateCameraBasis(w: number, h: number): void {
+    const ratio = w / Math.max(1, h);
+    const d = 3.15 / Math.max(1e-4, this.framingZoom);
+    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+    const ox = d * sy * cp, oy = 0.48 + d * sp, oz = d * cy * cp;
+    let fx = -ox, fy = 0.48 - oy, fz = -oz;
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    fx /= fl; fy /= fl; fz /= fl;
+    let rx = -fz, rz = fx;
+    const rl = Math.hypot(rx, rz) || 1;
+    rx /= rl; rz /= rl;
+    const ux = -rz * fy;
+    const uy = rz * fx - rx * fz;
+    const uz = rx * fy;
+    const s = Math.sin(this.fluid.angle);
+    const narrow = Math.max(0, Math.min(1, (0.84 - ratio) / 0.38));
+    const shift = 0.295 * narrow * s * s * s;
+    this.camEx = ox + rx * shift;
+    this.camEy = oy;
+    this.camEz = oz + rz * shift;
+    this.camFx = fx; this.camFy = fy; this.camFz = fz;
+    this.camRx = rx; this.camRy = 0; this.camRz = rz;
+    this.camUx = ux; this.camUy = uy; this.camUz = uz;
+    this.camInvU = 1 / Math.max(1e-6, 0.55 * ratio);
+    this.camInvV = 1 / 0.55;
+    this.camW = w;
+    this.camH = h;
+  }
+
+  private readonly projectWaterParcel = (
+    x: number,
+    y: number,
+    z: number,
+  ): { x: number; y: number; depth: number } | null => {
+    const dx = x - this.camEx, dy = y - this.camEy, dz = z - this.camEz;
+    const depth = this.camFx * dx + this.camFy * dy + this.camFz * dz;
+    if (!(depth > 0.03)) return null;
+    const u = (this.camRx * dx + this.camRy * dy + this.camRz * dz) * this.camInvU / depth;
+    const v = (this.camUx * dx + this.camUy * dy + this.camUz * dz) * this.camInvV / depth;
+    return {
+      x: (0.5 + 0.5 * u) * this.camW,
+      y: (0.5 - 0.5 * v) * this.camH,
+      depth,
+    };
+  };
+
+  private initRuntimeBus(): void {
+    if (this.runtimeBus || this.busLoading || this.disposed) return;
+    this.busLoading = true;
+    void acquireAquariusRuntimeBus(this.stage as Parameters<typeof acquireAquariusRuntimeBus>[0], "./space")
+      .then((bus) => {
+        if (!bus || this.disposed) return;
+        this.runtimeBus = bus;
+        const w = Math.max(1, this.waterCanvas.width || this.backingW);
+        const h = Math.max(1, this.waterCanvas.height || this.backingH);
+        bus.liquidlight.ensureLattice(w, h);
+        this.updateCameraBasis(w, h);
+        this.waterFeed = bus.liquidlight.createWaterFeed({
+          count: this.fluid.count,
+          project: this.projectWaterParcel,
+        });
+        this.shellBinding = bus.shell.bindWorld({
+          program: "water",
+          aperture: { x: 0, y: 0, width: w, height: h },
+          onRewind: (steps: number) => {
+            if (this.inShellRewind) return;
+            this.inShellRewind = true;
+            try {
+              this.rewindSteps(steps);
+            } finally {
+              this.inShellRewind = false;
+            }
+          },
+        });
+        if (this.pendingShellSync) {
+          const { key, payload, wakeMode } = this.pendingShellSync;
+          this.pendingShellSync = null;
+          this.shellBinding.sync(key, payload, wakeMode);
+        } else if (!this.hasExternalUi) {
+          this.syncShellFallback(this.dockReading());
+        }
+        if (this.computer.machine) {
+          this.waterFeed.update({
+            px: this.fluid.px,
+            py: this.fluid.py,
+            pz: this.fluid.pz,
+            n3a: this.fluid.n3a,
+          });
+          bus.liquidlight.stepFrame(1);
+          for (let k = 0; k < 4 && bus.liquidlight.stats().sleepRatio < 1; k++) {
+            bus.liquidlight.stepFrame(0);
+          }
+          this.lastFeedStep = this.fluid.simStep;
+          this.liquidlightSettled = true;
+        }
+      })
+      .catch(() => {
+        this.busLoading = false;
+      });
+  }
+
+  syncShellUi(
+    stateKey: string,
+    payload: { readout: string; guide: string; dock: string; drawer: boolean },
+    wakeMode: number = N3A.DELTA_COMMIT,
+  ): boolean {
+    this.hasExternalUi = true;
+    if (!this.shellBinding) {
+      this.pendingShellSync = { key: stateKey, payload, wakeMode };
+      return false;
+    }
+    return this.shellBinding.sync(stateKey, payload, wakeMode);
+  }
+
+  private syncShellFallback(s: WaterDockSnapshot): void {
+    if (this.hasExternalUi) return;
+    const t = s.simStep / 60;
+    const mag = Math.abs(t).toFixed(1);
+    const clock = (t < 0 && mag !== "0.0" ? "−" : "") + mag + " s";
+    const text = readout(
+      s.opticsPlateWidth,
+      s.opticsPlateHeight,
+      s.fps,
+      s.workMs,
+      s.timeDirection < 0 || t < 0 ? clock : "",
+      s.paused,
+    );
+    const guide = s.computerVisible
+      ? (s.fragments ? `${s.fragments} shards` : `${power(15 + 3 * s.scaleTier)} rods`) +
+        SEP +
+        `${s.parcelCount.toLocaleString("en-US")} parcels`
+      : "";
+    const dock = `${s.containerForm}|${s.scaleLabel}|${s.timeDirection}|${s.paused ? 1 : 0}|${s.computerVisible ? 1 : 0}`;
+    const stateKey = `${text}\n${guide}\n${dock}`;
+    const wake = s.paused || s.fps === 0 ? N3A.PHASE_TRACK : N3A.DELTA_COMMIT;
+    if (!this.shellBinding) {
+      this.pendingShellSync = {
+        key: stateKey,
+        payload: { readout: text, guide, dock, drawer: s.computerVisible },
+        wakeMode: wake,
+      };
+      return;
+    }
+    this.shellBinding.sync(
+      stateKey,
+      { readout: text, guide, dock, drawer: s.computerVisible },
+      wake,
+    );
+  }
+
+  getRuntimeLedger(): {
+    liquidlight: ReturnType<RuntimeBus["liquidlight"]["stats"]> | null;
+    softshell: ReturnType<RuntimeBus["shell"]["stats"]> | null;
+  } {
+    return {
+      liquidlight: this.runtimeBus?.liquidlight.stats() ?? null,
+      softshell: this.shellBinding?.stats() ?? this.runtimeBus?.shell.stats() ?? null,
+    };
+  }
   private cancelFrame():void {
     if(this.display)this.display.cancel(this.rafId);
     else cancelAnimationFrame(this.rafId);
@@ -338,6 +550,7 @@ export class WaterComputerApp implements WaterComputerController {
   setMachineHeld(held: boolean): void {
     if (this.machineHeld === held) return;
     this.finishPin();
+    if (held) this.pendingRewindSteps = 0;
     this.machineHeld = held;
     this.computer.hold(held);
     if(!held)this.admitArrival();
@@ -499,6 +712,7 @@ export class WaterComputerApp implements WaterComputerController {
     if (this.running || this.disposed) return;
     this.running=true;
     this.samplingMotion=false;
+    this.initRuntimeBus();
     this.requestFrame();
     if(this.admitted){this.resetDeadline();return;}
     if(this.loading){this.admitArrival();return;}
@@ -537,6 +751,14 @@ export class WaterComputerApp implements WaterComputerController {
     window.visualViewport?.removeEventListener("scroll", this.handleWindowResize);
     this.endOfFrame?.port1.close();
     this.endOfFrame?.port2.close();
+    for (const branchId of this.futureBranches.values()) {
+      this.shellBinding?.rollbackBranch(branchId);
+    }
+    this.futureBranches.clear();
+    this.shellBinding?.dispose();
+    this.shellBinding = null;
+    this.waterFeed = null;
+    this.runtimeBus = null;
     this.optics.dispose();
     this.computer.dispose();
   }
@@ -583,6 +805,11 @@ export class WaterComputerApp implements WaterComputerController {
     const w=area?.width??backingW,h=area?.height??backingH;
     if(this.waterCanvas.width!==w)this.waterCanvas.width=w;
     if(this.waterCanvas.height!==h)this.waterCanvas.height=h;
+    if (this.runtimeBus && (changed || this.camW !== w || this.camH !== h)) {
+      this.runtimeBus.liquidlight.ensureLattice(w, h);
+      this.shellBinding?.setAperture({ x: 0, y: 0, width: w, height: h });
+      this.updateCameraBasis(w, h);
+    }
 
     if (changed) {
       this.computer.resize();
@@ -611,6 +838,13 @@ export class WaterComputerApp implements WaterComputerController {
   setContainer(kind: ContainerForm): ContainerForm {
     this.finishPin();
     if (this.machineHeld) return this.fluid.containerForm;
+    this.pendingRewindSteps = 0;
+    if (kind !== "open") {
+      for (const branchId of this.futureBranches.values()) {
+        this.shellBinding?.rollbackBranch(branchId);
+      }
+      this.futureBranches.clear();
+    }
     this.excite();
     this.cancelComparison();
     if (kind==="open") this.optics.plate.prepareLiquid();
@@ -651,6 +885,7 @@ export class WaterComputerApp implements WaterComputerController {
 
   triggerPourImpulse(targetAngleRad?: number): void {
     if (this.machineHeld) return;
+    this.pendingRewindSteps = 0;
     this.excite();
     this.timeDirection = 1;
     this.paused = false;
@@ -663,6 +898,7 @@ export class WaterComputerApp implements WaterComputerController {
 
   triggerSplash(nx = 0.5, ny = 0.48, strength = 1.15): void {
     if (this.machineHeld) return;
+    this.pendingRewindSteps = 0;
     this.excite();
     this.timeDirection = 1;
     this.paused = false;
@@ -674,7 +910,20 @@ export class WaterComputerApp implements WaterComputerController {
   }
 
   pinFuture():number {
-    return this.machineHeld||this.pointerId!==null?0:this.fluid.pinFuture();
+    if (this.machineHeld || this.pointerId !== null) return 0;
+    const ticket = this.fluid.pinFuture();
+    if (ticket > 0 && this.shellBinding && !this.futureBranches.has(ticket)) {
+      if (this.futureBranches.size >= 4) {
+        const oldest = this.futureBranches.entries().next().value;
+        if (oldest) {
+          this.futureBranches.delete(oldest[0]);
+          this.shellBinding.rollbackBranch(oldest[1]);
+        }
+      }
+      const branchId = this.shellBinding.beginBranch();
+      if (branchId > 0) this.futureBranches.set(ticket, branchId);
+    }
+    return ticket;
   }
   savedFuture(index=0):number {return this.fluid.savedFuture(index);}
   private cancelComparison(){
@@ -693,6 +942,12 @@ export class WaterComputerApp implements WaterComputerController {
   }
   openFuture(ticket:number):boolean {
     if(this.machineHeld || this.pointerId!==null || !this.fluid.openFuture(ticket))return false;
+    this.pendingRewindSteps = 0;
+    const branchId = this.futureBranches.get(ticket);
+    if (branchId !== undefined) {
+      this.futureBranches.delete(ticket);
+      this.shellBinding?.commitBranch(branchId);
+    }
     this.lastTouch=this.fluid.lastMark();
     this.returning=false;
     this.timeDirection=1;
@@ -732,6 +987,7 @@ export class WaterComputerApp implements WaterComputerController {
 
   setTimeDirection(dir: TimeDirection): TimeDirection {
     this.finishPin();
+    if (dir === 1) this.pendingRewindSteps = 0;
     this.excite();
     this.returning=false;
     this.cancelComparison();
@@ -751,6 +1007,14 @@ export class WaterComputerApp implements WaterComputerController {
     this.cancelComparison();
     const ok = this.fluid.rewindSteps(steps);
     if (ok) {
+      if (!this.inShellRewind && this.shellBinding) {
+        this.inShellRewind = true;
+        try {
+          this.shellBinding.rewind(1);
+        } finally {
+          this.inShellRewind = false;
+        }
+      }
       this.computer.noteInput();
       this.emitSnapshot();
     }
@@ -814,6 +1078,7 @@ export class WaterComputerApp implements WaterComputerController {
 
   stepExact(n: number): void {
     if (this.machineHeld) return;
+    this.pendingRewindSteps = 0;
     this.excite();
     this.cancelComparison();
     this.fluid.stepExact(n);
@@ -910,7 +1175,9 @@ export class WaterComputerApp implements WaterComputerController {
 
   private emitSnapshot(): void {
     this.requestFrame();
-    this.onDock?.(this.dockReading());
+    const dock = this.dockReading();
+    this.syncShellFallback(dock);
+    this.onDock?.(dock);
     this.onSnapshot?.(this.getSnapshot());
   }
 
@@ -1078,8 +1345,12 @@ export class WaterComputerApp implements WaterComputerController {
     if (e.ctrlKey || e.metaKey) {
       this.manualZoom = Math.max(0.55, Math.min(2.2, this.zoom * Math.exp(-e.deltaY * 0.0014)));
     } else if (e.deltaY < 0) {
-      const steps = Math.max(1, Math.min(6, Math.round(Math.abs(e.deltaY) / 28)));
-      this.rewindSteps(steps);
+      if (!this.machineHeld) {
+        const steps = Math.max(1, Math.min(6, Math.round(Math.abs(e.deltaY) / 28)));
+        this.pendingRewindSteps += steps;
+        this.cancelComparison();
+        this.excite();
+      }
     } else {
       this.timeDirection = 1;
       this.manualZoom = Math.max(0.55, Math.min(2.2, this.zoom * Math.exp(-e.deltaY * 0.0007)));
@@ -1120,6 +1391,11 @@ export class WaterComputerApp implements WaterComputerController {
         (area&&(this.waterCanvas.width!==area.width||this.waterCanvas.height!==area.height)))this.sizeFor(view,area);
     }else if(this.dpr!==(window.devicePixelRatio||1))this.resize();
     this.optics.plate.observe(view,area);
+    if (this.pendingRewindSteps > 0 && !this.machineHeld && this.computer.machine) {
+      const steps = this.pendingRewindSteps;
+      this.pendingRewindSteps = 0;
+      this.rewindSteps(steps);
+    }
 
     if (!this.moving || this.paused) this.computer.sampleClock();
     this.computer.present();
@@ -1224,7 +1500,35 @@ export class WaterComputerApp implements WaterComputerController {
     }
 
     if(pose)return ready;
-    this.onDock?.(this.dockReading());
+    if (this.runtimeBus) {
+      const isRest = !this.moving || this.paused || this.machineHeld;
+      const stepped = this.fluid.simStep !== this.lastFeedStep;
+      if (!isRest) {
+        if (stepped) {
+          this.updateCameraBasis(
+            Math.max(1, this.waterCanvas.width || this.backingW),
+            Math.max(1, this.waterCanvas.height || this.backingH),
+          );
+          this.waterFeed?.update({
+            px: this.fluid.px,
+            py: this.fluid.py,
+            pz: this.fluid.pz,
+            n3a: this.fluid.n3a,
+          });
+          this.lastFeedStep = this.fluid.simStep;
+          this.liquidlightSettled = false;
+        }
+        this.runtimeBus.liquidlight.stepFrame(stepped ? 1 : 0);
+      } else if (!this.liquidlightSettled) {
+        for (let k = 0; k < 4 && this.runtimeBus.liquidlight.stats().sleepRatio < 1; k++) {
+          this.runtimeBus.liquidlight.stepFrame(0);
+        }
+        this.liquidlightSettled = true;
+      }
+    }
+    const dock = this.dockReading();
+    this.syncShellFallback(dock);
+    this.onDock?.(dock);
     this.onSnapshot?.(this.getSnapshot());
     return ready && (this.optics.plate.available || this.optics.presentedStage === 2);
   }

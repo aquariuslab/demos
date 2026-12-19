@@ -953,13 +953,38 @@ class Renderer extends EventTarget {
     spray.update(positions, count, this.#tank, pixels, impact[2], impact[0], capacity);
     this.#waterLight.resolve(this.#tank, LOOK.studio.keyLight, this.#obstacles, capacity);
     const gl = this.#gl;
-    gl.bindTexture(gl.TEXTURE_2D, this.#waterTexture);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, WaterLightMap.width, WaterLightMap.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-    // With empty bounds the shader cannot sample the atlas. Keep its GPU storage
-    // resident until there is visible water to upload.
-    if (spray.bounds[0] <= spray.bounds[2]) {
+    if (this.#waterLight.dirtyCount > 0) {
+      gl.bindTexture(gl.TEXTURE_2D, this.#waterTexture);
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, WaterLightMap.width);
+      try {
+        const boxes = this.#waterLight.dirtyBoxes;
+        for (let i = 0, n = this.#waterLight.dirtyCount * 4; i < n; i += 4) {
+          const x = boxes[i], y = boxes[i + 1], w = boxes[i + 2], h = boxes[i + 3];
+          gl.texSubImage2D(
+            gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE,
+            pixels, (y * WaterLightMap.width + x) * 4,
+          );
+        }
+      } finally {
+        gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+      }
+    }
+    // Upload strictly dirty slice sub-rectangles of the spray volume.
+    if (spray.dirtyCount > 0) {
       gl.bindTexture(gl.TEXTURE_2D, this.#sprayTexture);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SprayVolume.width, SprayVolume.height, gl.RED, gl.UNSIGNED_BYTE, spray.pixels);
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, SprayVolume.width);
+      try {
+        const boxes = spray.dirtyBoxes;
+        for (let i = 0, n = spray.dirtyCount * 4; i < n; i += 4) {
+          const x = boxes[i], y = boxes[i + 1], w = boxes[i + 2], h = boxes[i + 3];
+          gl.texSubImage2D(
+            gl.TEXTURE_2D, 0, x, y, w, h, gl.RED, gl.UNSIGNED_BYTE,
+            spray.pixels, y * SprayVolume.width + x,
+          );
+        }
+      } finally {
+        gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+      }
     }
     gl.bindTexture(gl.TEXTURE_2D, null);
   }

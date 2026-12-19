@@ -248,7 +248,7 @@ unsigned long strtoul(const char *s, char **endp, int base) {
 #endif
 
 /* Both builds share the physical face law. Only Wasm rearranges records. */
-#define main br_cu_main_unused
+#define main __attribute__((unused)) static br_cu_main_unused
 #include "browser_records.inc"
 #ifndef __wasm__
 #include "record_layout.h"
@@ -311,7 +311,7 @@ typedef struct {
     BrRipple    pre_ripples[BR_MAX_RIPPLES];
 } SsRevAnchor;
 
-#define SS_REV_IMP_MAX_SLOTS 32
+#define SS_REV_IMP_MAX_SLOTS 64
 
 typedef struct {
     int32_t  step;      /* realized date. In the water exactly when clock >= step. */
@@ -975,6 +975,21 @@ SS_EXPORT int ss_beach_rows_end(int steps){
         if(cycle.first<br_lat.clock-2 && !(cycle.turn && br_lat.clock==SS_ARRIVAL_STEP+3))
             cycle.first=br_lat.clock-2;
         cycle.last=br_lat.clock;
+        if (n2.active) {
+            if (steps == 1) {
+                n2.head = br_lat.clock;
+                n2.redo_limit = br_lat.clock;
+                n2_save_post(br_lat.clock, false);
+                n2_recompute_first();
+            } else {
+                n2.anchors[0].valid = false;
+                n2.anchors[1].valid = false;
+                for (int i = 0; i < N2_SLOTS; i++) n2.slots[i].valid = false;
+                n2.first = cycle.first;
+                n2.head = cycle.last;
+                n2.redo_limit = cycle.last;
+            }
+        }
     }
 #endif
     return 1;
@@ -985,34 +1000,49 @@ SS_EXPORT int ss_beach_rows_end(int steps){
 // actual date, and the oldest input being changed. Select it inside
 // the same coast that owns the three orientations and the arrival.
 // The returned four words are a command valid until the next request.
+static bool ss_coast_can_shift(int target) {
+    if (in_rows || !cycle.active || target == br_lat.clock || g_rev_anchor.active ||
+        br_lat.p.tide != g_ws.tide_m) return false;
+    if (ss_cycle_fast_ok(target)) return true;
+    return n2_forward_from_cur_ok(target) || (n2_best_anchor_for(target) >= 0);
+}
+
+static int ss_n2_shift_to(int target);
+
 SS_EXPORT const double *ss_coast_route(int32_t target,double dirty,double first){
     static double command[4];
     const double before=br_lat.clock;
     const double cut=dirty<target?dirty:target;
+    const bool can_reach_first=(first==(double)(int32_t)first) &&
+        ((int32_t)first==br_lat.clock || ss_coast_can_shift((int32_t)first));
     const bool crossing=bound && first==SS_ARRIVAL_STEP && before>=first &&
-        before-first<=3. && target<first;
+        can_reach_first && target<first;
     const double to=crossing?first:cut<before?cut:target;
     const bool direct=bound && to>=first && to!=before &&
-        to-before<=3. && to-before>=-3.;
+        to==(double)(int32_t)to && ss_coast_can_shift((int32_t)to);
     command[0]=cut;command[1]=crossing;command[2]=direct;command[3]=to;
     return command;
 }
 // Return only at a completed barrier. No other band can still hold an
 // address from the relinquished generation.
 SS_EXPORT int ss_coast_shift(int target){
-    if(in_rows || !cycle.active || target<cycle.first || br_lat.clock<cycle.first ||
-       target==br_lat.clock || g_rev_anchor.active || br_lat.p.tide!=g_ws.tide_m ||
-       (target>br_lat.clock && target>cycle.last))return 0;
-    const int n=target-br_lat.clock;
-    if(n< -3 || n>3 || ((n< -2 || n>2)&&!cycle.turn))return 0;
-    shift_drift(target);
-    shore_restore();
-    return n;
+    if (!ss_coast_can_shift(target)) return 0;
+    const int n = target - br_lat.clock;
+    if (ss_cycle_fast_ok(target)) {
+        shift_drift(target);
+        shore_restore();
+        if (n2.active && br_lat.clock < n2.head && n2.redo_limit < n2.head) {
+            const int32_t lim = br_lat.clock > n2.redo_limit ? br_lat.clock : n2.redo_limit;
+            if (lim < n2.head) { n2.head = lim; n2_recompute_first(); }
+        }
+        return n;
+    }
+    return ss_n2_shift_to(target);
 }
 #endif
 
 #ifdef __wasm__
-template<int dir> static void ss_strip_rows(const BrLatP *p,int z0,int z1){
+template<int dir> static __attribute__((noinline)) void ss_strip_rows(const BrLatP *p,int z0,int z1){
     SsStrip lines[3];
     SsStrip *south=lines,*row=lines+1,*north=lines+2;
     south->fill<dir>(p,z0-1);
@@ -1056,6 +1086,23 @@ SS_EXPORT void ss_beach_lat_phase_a_rows(int32_t z0, int32_t z1) {
     sw = L->fz; L->fz = L->nfz; L->nfz = sw;
 }
 
+static __attribute__((noinline)) void ss_phase_b_exec(BrLatP *L, const BrWorldState *ws,
+                                                      int32_t z0, int32_t z1, float t, int32_t open_sea) {
+    for (int z = z0; z < z1; z++) {
+        for (int x = 0; x < BR_LAT_NX; x++) {
+#ifdef __wasm__
+            if(x>0 && x+4<BR_LAT_NX && z>0 && z+1<BR_LAT_NZ &&
+               ss_exchange4(L,z*BR_LAT_NX+x)){
+                x+=3;
+                continue;
+            }
+#endif
+            br_lat_cell_b(L, x, z, ws, t, open_sea);
+        }
+    }
+    float *sf = L->foam; L->foam = L->nfoam; L->nfoam = sf;
+}
+
 SS_EXPORT void ss_beach_lat_phase_b_rows(int32_t z0, int32_t z1, int32_t open_sea) {
     RowState *r=row(z0);
     BrLatP *L=r?&r->p:&br_lat.p;
@@ -1068,19 +1115,7 @@ SS_EXPORT void ss_beach_lat_phase_b_rows(int32_t z0, int32_t z1, int32_t open_se
         L->s=dst.limit;L->vor=dst.spin;L->nfoam=dst.head;
     }
 #endif
-    for (int z = z0; z < z1; z++) {
-        for (int x = 0; x < BR_LAT_NX; x++) {
-#ifdef __wasm__
-            if(x>0 && x+4<BR_LAT_NX && z>0 && z+1<BR_LAT_NZ &&
-               ss_exchange4(L,z*BR_LAT_NX+x)){
-                x+=3;
-                continue;
-            }
-#endif
-            br_lat_cell_b(L, x, z, &g_ws, t, open_sea);
-        }
-    }
-    float *sf = L->foam; L->foam = L->nfoam; L->nfoam = sf;
+    ss_phase_b_exec(L, &g_ws, z0, z1, t, open_sea);
 }
 
 #ifdef __wasm__
@@ -1108,6 +1143,117 @@ static inline bool ss_drift4(BrLatP *p,const SurfDate *dest,int i){
     __builtin_memcpy(dest->wet+i,&wet,sizeof wet);
     return true;
 }
+
+static __attribute__((noinline)) void ss_phase_c_exec(BrLatP *L, const SurfDate *dst, int32_t z0, int32_t z1) {
+    for (int z = z0; z < z1; z++) {
+        for (int x = 0; x < BR_LAT_NX; x++) {
+            if (dst && L->dissip && z > 0 && z + 1 < BR_LAT_NZ && x > 0 &&
+                x + 4 < BR_LAT_NX && ss_drift4(L, dst, z * BR_LAT_NX + x)) {
+                x += 3;
+                continue;
+            }
+            br_lat_cell_c(L, x, z, 1, dst ? dst->exchange : nullptr, dst ? dst->wet : nullptr);
+        }
+    }
+    if (dst) L->wet = dst->wet;
+}
+
+static int ss_n2_shift_to(int target) {
+    const int delta_ticks = target - br_lat.clock;
+    if (br_lat.clock >= n2.first && br_lat.clock <= n2.head) {
+        n2_save_post(br_lat.clock, true);
+    }
+    release_turn(br_lat.clock >= SS_ARRIVAL_STEP + 3);
+
+    const int bank = n2_best_anchor_for(target);
+    const bool step_from_cur = n2_forward_from_cur_ok(target) &&
+        (bank < 0 || n2.anchors[bank].clock <= br_lat.clock);
+    if (!step_from_cur) {
+        if (bank < 0) return 0;
+        n2_load_anchor(bank);
+    }
+    const int32_t t_start = br_lat.clock;
+
+    for (int32_t step_t = t_start + 1; step_t <= target; step_t++) {
+        const N2Slot &sf = n2_slot(step_t - 1);
+        BrWorldState step_ws = g_ws;
+        step_ws.wind_mps = sf.step_wind;
+        step_ws.tide_m = sf.step_tide;
+        step_ws.n_footprints = sf.step_n_fp;
+        if (sf.step_n_fp) {
+            __builtin_memcpy(step_ws.footprints, n2_print_pool[sf.step_prints],
+                             sf.step_n_fp * sizeof(BrFootprint));
+        }
+        br_fp_wash(&br_lat, &step_ws, 0, 0);
+        shore_project(&br_lat, &step_ws, false);
+        br_fp_wash(&br_lat, &step_ws, 1, 0);
+        shore_project(&br_lat, &step_ws, false);
+
+        SurfDate &dst = at_date(step_t);
+        BrLatP *L = &br_lat.p;
+        L->nfx = dst.x;
+        L->nfz = dst.z;
+        ss_strip_rows<0>(L, 0, BR_LAT_NZ);
+        ss_strip_rows<1>(L, 0, BR_LAT_NZ);
+        {
+            int32_t *sw = L->fx; L->fx = L->nfx; L->nfx = sw;
+            sw = L->fz; L->fz = L->nfz; L->nfz = sw;
+        }
+
+        const float t_sec = (float)step_t * (1.0f / BR_LAT_RATE);
+        L->s = dst.limit;
+        L->vor = dst.spin;
+        L->nfoam = dst.head;
+        ss_phase_b_exec(L, &step_ws, 0, BR_LAT_NZ, t_sec, 1);
+        ss_phase_c_exec(L, &dst, 0, BR_LAT_NZ);
+        br_lat.clock = step_t;
+
+        const N2Slot &st = n2_slot(step_t);
+        if (st.force_len > 0u) {
+            const N2ForceCell *ring = n2_force_ring();
+            for (uint32_t k = 0u; k < st.force_len; k++) {
+                const auto fc = ring[(st.force_start + k) % N2_FORCE_CAP];
+                br_lat.w[fc.idx] = (int32_t)((uint32_t)br_lat.w[fc.idx] + fc.delta);
+            }
+        }
+        n2_apply_post_meta(st);
+        if (step_t == target || st.post_prints != sf.step_prints) {
+            shore_restore();
+        }
+        if (step_t >= target - 1) {
+            n2_populate_surf_date(step_t, st);
+        } else {
+            dst.seen = st.post_seen;
+            dst.count = st.post_count;
+            if (st.post_seen) {
+                __builtin_memcpy(dst.print, n2_print_pool[st.post_prints],
+                                 st.post_seen * sizeof(BrFootprint));
+            }
+            __builtin_memcpy(dst.keep, st.post_keep, sizeof dst.keep);
+            __builtin_memcpy(dst.injections, n2_inj_pool[st.post_injs], sizeof dst.injections);
+            dst.forced = false;
+        }
+    }
+
+    const int32_t span = target - t_start;
+    if (step_from_cur) {
+        if (cycle.first < target - 2) cycle.first = target - 2;
+    } else {
+        cycle.first = (span >= 2) ? (target - 2) : t_start;
+        if (span == 0 && t_start != SS_ARRIVAL_STEP && bank >= 0 && !n2.anchors[bank].has_d) {
+            cycle.first = target + 1;
+        }
+    }
+    cycle.last = target;
+    at_date(cycle.first).forced = false;
+    shore_restore();
+
+    if (br_lat.clock < n2.head && n2.redo_limit < n2.head) {
+        const int32_t lim = br_lat.clock > n2.redo_limit ? br_lat.clock : n2.redo_limit;
+        if (lim < n2.head) { n2.head = lim; n2_recompute_first(); }
+    }
+    return delta_ticks;
+}
 #endif
 
 SS_EXPORT void ss_beach_lat_phase_c_rows(int32_t z0, int32_t z1) {
@@ -1117,23 +1263,13 @@ SS_EXPORT void ss_beach_lat_phase_c_rows(int32_t z0, int32_t z1) {
     if (z1 > BR_LAT_NZ) z1 = BR_LAT_NZ;
 #ifdef __wasm__
     const auto *dst=r && cycle.active ? &at_date(r->clock+1) : nullptr;
-#endif
+    ss_phase_c_exec(L, dst, z0, z1);
+#else
     for (int z = z0; z < z1; z++) {
         for (int x = 0; x < BR_LAT_NX; x++) {
-#ifdef __wasm__
-            if(dst && L->dissip && z>0 && z+1<BR_LAT_NZ && x>0 &&
-               x+4<BR_LAT_NX && ss_drift4(L,dst,z*BR_LAT_NX+x)){
-                x+=3;
-                continue;
-            }
-            br_lat_cell_c(L,x,z,1,dst?dst->exchange:nullptr,dst?dst->wet:nullptr);
-#else
             br_lat_cell_c(L, x, z, 1);
-#endif
         }
     }
-#ifdef __wasm__
-    if(dst)L->wet=dst->wet;
 #endif
     if(r)r->clock++;else br_lat.clock++;
 }
@@ -1278,6 +1414,15 @@ SS_EXPORT void ss_beach_invalidate_after(int32_t clock) {
     // The incoming drift up to clock remains retractable. A newly
     // admitted splash can change the observation at clock itself.
     if(cycle.active && cycle.last>=clock)cycle.last=clock>0?clock-1:0;
+    if(n2.active && n2.redo_limit>=clock){
+        n2.redo_limit=clock>0?clock-1:0;
+        const int32_t keep_top=br_lat.clock>n2.redo_limit?br_lat.clock:n2.redo_limit;
+        if(keep_top<n2.head)n2.head=keep_top;
+        for(int b=0;b<2;b++)
+            if(n2.anchors[b].valid && n2.anchors[b].clock>keep_top)
+                n2.anchors[b].valid=false;
+        n2_recompute_first();
+    }
 #endif
     for(int i=0;i<BR_LAT_KEYS;i++)
         if(br_lat_keys[i].valid && br_lat_keys[i].clock>clock)br_lat_keys[i].valid=0;
@@ -2268,7 +2413,7 @@ static void lens4(int slot,float a,float b,float c,float d){
 }
 static bool tracked=false,projection_valid=false;
 #include "aperture.h"
-SS_EXPORT void ss_plate_changed(){tracked=true;projection_valid=false;}
+SS_EXPORT void ss_plate_changed(){tracked=true;projection_valid=false;aperture::bump_dirty_gen();}
 SS_EXPORT OpticalCommand *ss_plate_prepare() {
     if (!br_h_latv.f) return nullptr;
     if(!seeded) {
@@ -2303,21 +2448,26 @@ SS_EXPORT OpticalCommand *ss_plate_prepare() {
     lens4(5,br_h_latv.x0,br_h_latv.z0,g_fc.cloud_cc,g_fc.cloud_deck);
     lens4(6,g_fc.ent_sky_x,g_fc.ent_sky_z,g_fc.cld_shx,g_fc.cld_shz);
     lens4(7,g_fc.sun_col.x,g_fc.sun_col.y,g_fc.sun_col.z,g_fc.sigma2);
-    unsigned deposits[4]={},visible[4]={};
+    uint32_t deposits32[4]={},visible32[4]={};
+    uint32_t any_dep=0u,any_vis=0u;
     const bool extended=g_ws.n_footprints>16;
     for (uint32_t i=0;i<(extended?g_ws.n_footprints:16u);++i){
         const BrFootprint *f=g_ws.footprints+i;
         if(i<g_ws.n_footprints && f->depth<0.f){
-            deposits[i/16]|=1u<<(i%16);
+            deposits32[i>>5]|=1u<<(i&31u);
+            any_dep=1u;
             // One chord covers all co-located layers. Each still enters
             // the signed field with its own strength and wash history.
             bool duplicate=false;
             for(unsigned j=0;j<i;j++){
                 const BrFootprint *p=g_ws.footprints+j;
-                if((visible[j/16]&(1u<<(j%16))) && p->x==f->x && p->z==f->z && p->radius==f->radius)
+                if((visible32[j>>5]&(1u<<(j&31u))) && p->x==f->x && p->z==f->z && p->radius==f->radius)
                     duplicate=true;
             }
-            if(!duplicate && br_fp_keep(i)>0.f)visible[i/16]|=1u<<(i%16);
+            if(!duplicate && br_fp_keep(i)>0.f){
+                visible32[i>>5]|=1u<<(i&31u);
+                any_vis=1u;
+            }
         }
         const float h=(f->depth<0.f?f->depth:f->depth*BR_FOOT_DEPTH)*br_fp_keep(i);
         if(i<16)lens4(8+i,f->x,f->z,f->radius,h);
@@ -2326,7 +2476,7 @@ SS_EXPORT OpticalCommand *ss_plate_prepare() {
             p[0]=f->x;p[1]=f->z;p[2]=f->radius;p[3]=h;
         }
         if(extended){
-            float *p=plate.extra+4*(50+i/8);
+            float *p=plate.extra+4*(114+i/8);
             const float bound=1.9f*f->radius+.0002f;
             if(i%8==0||p[0]>f->x-bound)p[0]=f->x-bound;
             if(i%8==0||p[1]>f->z-bound)p[1]=f->z-bound;
@@ -2334,11 +2484,23 @@ SS_EXPORT OpticalCommand *ss_plate_prepare() {
             if(i%8==0||p[3]<f->z+bound)p[3]=f->z+bound;
         }
     }
-    lens4(24,(float)g_ws.n_footprints,g_fc.cld_htop,g_fc.cld_gam,g_fc.cld_dg);
+    uint32_t hi16=0u;
+    if(extended){
+        for(int j=0;j<4;j++){
+            const uint32_t d=deposits32[j],v=visible32[j];
+            hi16|=((d>>29u)&3u)<<(2*j);
+            hi16|=((v>>29u)&3u)<<(8+2*j);
+            const uint32_t sd=(d&0x9fffffffu)|0x40000000u;
+            const uint32_t sv=(v&0x9fffffffu)|0x40000000u;
+            __builtin_memcpy(plate.extra+4*112+j,&sd,4);
+            __builtin_memcpy(plate.extra+4*113+j,&sv,4);
+        }
+    }
+    lens4(24,(float)g_ws.n_footprints,extended?(float)hi16:g_fc.cld_htop,g_fc.cld_gam,g_fc.cld_dg);
     // Project the active sources from the accepted clock. The same
     // support decides which impacts already live in the flow solver.
     unsigned used=0, local=0;
-    for (int j=(int)g_ws.n_ripples-1;j>=0 && used<6;--j){
+    for (int j=(int)g_ws.n_ripples-1;j>=0 && used<22;--j){
         const BrRipple &r=g_ws.ripples[j];
         const float age=g_ws.time_s-r.t0;
         if(age<=0.f || age>14.f || r.amp==0.f)continue;
@@ -2346,16 +2508,16 @@ SS_EXPORT OpticalCommand *ss_plate_prepare() {
             if(age>=2.5f || r.amp<0.f)continue;
             local|=1u<<used;
         }
-        lens4(26+used,r.x,r.z,r.t0,r.amp);
+        if(used<6)lens4(26+used,r.x,r.z,r.t0,r.amp);
+        else{
+            float *p=plate.extra+4*(124+used);
+            p[0]=r.x;p[1]=r.z;p[2]=r.t0;p[3]=r.amp;
+        }
         ++used;
     }
-    if(extended)for(int j=0;j<4;j++){
-        plate.extra[4*48+j]=(float)deposits[j];
-        plate.extra[4*49+j]=(float)visible[j];
-    }
     lens4(25,(float)used,(float)local,
-          (float)(deposits[0]|deposits[1]|deposits[2]|deposits[3]),
-          (float)(visible[0]|visible[1]|visible[2]|visible[3]));
+          extended?(float)any_dep:(float)(deposits32[0]&0xffffu),
+          extended?(float)any_vis:(float)(visible32[0]&0xffffu));
     for(unsigned i=used;i<6;++i)lens4(26+i,0,0,0,0);
     plate.count=0;
     bind_plane(skin,BR_LAT_NX,BR_LAT_NZ,1,4,projection_valid?2:1);

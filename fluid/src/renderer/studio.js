@@ -16,12 +16,12 @@ float rectMask(vec2 p, vec2 c, vec2 hf, float soft) {
   return 1.0 - smoothstep(0.0, soft, max(q.x, q.y));
 }
 vec3 env(vec3 d) {
-  // A cool sweep between the black flags, a ceiling strip and two upright cards.
+  // Pure optical darkroom environment: black chamber with calibrated key/rim specular softboxes.
   float horizon = d.y + 0.065 * d.x;
-  vec3 c = mix(FLOORC * 0.66, WALL * 0.92, smoothstep(-0.49, 0.38, horizon));
+  vec3 c = mix(vec3(0.006, 0.011, 0.016), vec3(0.014, 0.026, 0.036), smoothstep(-0.45, 0.40, horizon));
   float flag = smoothstep(0.24, 0.81, d.x) * (1.0 - smoothstep(-0.12, 0.56, d.y));
-  c *= (1.0 - 0.78 * flag) * (0.25 + 0.75 * smoothstep(0.014, 0.18, abs(horizon + 0.13)));
-  c += vec3(0.62, 0.71, 0.74) * exp(-810.0 * horizon * horizon);
+  c *= (1.0 - 0.82 * flag) * (0.22 + 0.78 * smoothstep(0.014, 0.18, abs(horizon + 0.13)));
+  c += vec3(0.22, 0.30, 0.36) * exp(-900.0 * horizon * horizon);
   if (d.y > 0.04) {
     vec2 p = d.xz / d.y * ${num(studio.ceilingLight.scale)};
     float strip = rectMask(p, ${vec(studio.ceilingLight.center)}, ${vec(studio.ceilingLight.half)}, ${num(studio.ceilingLight.soft)});
@@ -32,12 +32,12 @@ vec3 env(vec3 d) {
     float key = rectMask(p, ${vec(studio.uprightLight.center)}, ${vec(studio.uprightLight.half)}, ${num(studio.uprightLight.soft)});
     float fill = rectMask(p, vec2(-2.2, -0.75), vec2(0.44, 1.18), 0.73);
     c += vec3(0.93, 0.98, 1.0) * ${num(studio.uprightLight.radiance)} * key;
-    c += vec3(0.82, 0.73, 0.64) * fill;
+    c += vec3(0.42, 0.38, 0.34) * fill;
   }
   // A low rear strip catches the sides of droplets and the ends of the bevels.
   if (d.x < -0.34) {
     float back = rectMask(d.zy / -d.x, vec2(-0.56, -0.56), vec2(0.038, 0.53), 0.086);
-    c += vec3(1.0, 0.88, 0.77) * back;
+    c += vec3(1.15, 0.98, 0.84) * back;
   }
   return c;
 }
@@ -155,6 +155,12 @@ vec3 shadeObs(vec3 p, vec3 n, vec3 d) {
   steel += vec3(0.16, 0.185, 0.20) * roll;
   steel *= 0.48 + 0.52 * smoothstep(0.001, 0.009, lip);
   steel += vec3(0.73, 0.77, 0.79) * polishedLine(lip - 0.0040, 0.0007, pixel) * (0.32 + 0.53 * roll);
+  if (uHasWater && n.y > 0.0) {
+    vec2 colW = poolColumn(clamp(p.x / uTank.x, 0.0, 1.0));
+    float sub = colW.y * smoothstep(-0.01, 0.06, colW.x * uTank.y - p.y);
+    float cGain = max(0.0, convergence(clamp(p.xy / uTank.xy, 0.0, 1.0)) - 1.0);
+    steel += ${vec(studio.causticTint)} * (0.28 * sub * dif * cGain);
+  }
   return wetSteel(p, steel);
 }
 float sdRect(vec2 p, vec2 hf) {
@@ -212,18 +218,12 @@ vec3 outsideCaustics(vec2 p) {
   float falloff = (1.0 - smoothstep(0.055, reach, distanceOut)) * smoothstep(0.021, 0.075, distanceOut);
   float ridges = clamp(0.5 * (convergence(vec2(projected.x, 0.0)) - 1.0), 0.0, 1.49);
   float glow = falloff * (0.05 + 0.95 * smoothstep(-0.02, 0.64, side)) * energy;
-  return glow * (${vec(studio.causticTint)} * (0.028 + 0.29 * ridges)
-    + vec3(0.34, 0.19, 0.052) * ridges * ridges);
+  return glow * (${vec(studio.causticTint)} * (0.045 + 0.58 * ridges)
+    + vec3(0.56, 0.33, 0.11) * ridges * ridges);
 }
-// Continuous photographic sweep, with a large diffused light behind the glass.
+// Pure #000000 optical darkroom backdrop (zero pale studio wash or background dither lift).
 vec3 studioBackdrop(vec3 base) {
-  vec2 uv = (gl_FragCoord.xy + uOrigin) / uRes;
-  vec2 q = (uv - vec2(0.46, 0.73)) * vec2(1.55, 1.25);
-  vec3 col = base + vec3(0.47, 0.415, 0.39) * exp(-2.70 * dot(q, q));
-  // Let the lower foreground roll into the light below the meter row.
-  float foreground = 1.0 - smoothstep(0.060, 0.212, uv.y);
-  return mix(col, vec3(0.84, 0.905, 0.93), foreground)
-    + (hash((gl_FragCoord.xy + uOrigin)) - 0.5) * 0.015;
+  return base;
 }
 vec3 shadeOutside(vec3 ro, vec3 rd) {
   vec3 a, b;
@@ -264,20 +264,21 @@ vec3 shadeOutside(vec3 ro, vec3 rd) {
     if (t > 0.0) {
       vec3 p = ro + rd * t;
       vec2 c = 0.5 * uTank.xz;
-      vec3 col = mix(FLOORC, WALL, smoothstep(${num(studio.floorBlendStart)}, ${num(studio.floorBlendEnd)}, length(p.xz - c)));
+      float distC = length(p.xz - c);
+      float fade = 1.0 - smoothstep(${num(studio.floorBlendStart)}, ${num(studio.floorBlendEnd)}, distC);
+      vec3 col = mix(WALL, FLOORC, fade);
       vec2 extent = c + vec2(PLINTH_M);
       float contact = max(sdRect(p.xz - c, extent), 0.0);
       float offset = max(sdRect(p.xz - c - ${vec(studio.shadowOffset)}, extent), 0.0);
       // The soft shadow from the key is offset, the contact shadow stays under the foot.
       float shadow = ${num(studio.shadowTight)} * exp(-1.7 * contact * ${num(studio.shadowTightFalloff)})
         + ${num(studio.shadowWide)} * exp(-1.4 * offset * ${num(studio.shadowWideFalloff)});
-      col = studioBackdrop(col);
-      float reflection = floorReflection(p, rd);
-      col = mix(col, ${vec(plinth.color)} * 0.68, 0.39 * reflection);
+      float reflection = floorReflection(p, rd) * fade;
+      col = mix(col, ${vec(plinth.color)} * 0.78, 0.42 * reflection);
       col *= 1.0 - vec3(1.0, 0.95, 0.89) * shadow;
-      col *= 1.0 - 0.64 * exp(-240.0 * contact);
+      col *= 1.0 - 0.72 * exp(-240.0 * contact);
       float grain = hash(floor(p.xz * vec2(736.0, 1810.0))) - 0.5;
-      float textureFade = 1.0 - smoothstep(0.01, 0.62, contact);
+      float textureFade = (1.0 - smoothstep(0.01, 0.62, contact)) * fade;
       return col * (1.0 + grain * 0.030 * textureFade) + outsideCaustics(p.xz);
     }
   }
@@ -318,10 +319,13 @@ vec3 floorColor(vec3 p, vec3 rd) {
     float focus = max(water.g - 0.25 * neighbours, 0.0);
     // The folds are the gain of the key under this commit's free surface: 0 under a level pool, below 0 between foci.
     float folds = convergence(vec2(uv.x, 0.0)) - 1.0;
+    float posFolds = max(folds, 0.0);
     vec2 column = poolColumn(uv.x);
     float wet = max(0.35 * water.g, column.y * smoothstep(0.006, 0.075, column.x));
-    c *= mix(vec3(1.0), vec3(0.69, 0.88, 0.92), wet);
-    c += ${vec(studio.causticTint)} * min(0.32 * focus + 0.07 * water.g + 0.14 * folds * wet, 0.42);
+    c *= mix(vec3(1.0), vec3(0.72, 0.90, 0.95), wet);
+    c *= 1.0 + 0.28 * folds * wet;
+    c += ${vec(studio.causticTint)} * (0.72 * focus + 0.14 * water.g + 0.36 * posFolds * wet)
+      + vec3(0.44, 0.27, 0.10) * posFolds * posFolds * wet;
   }
   return c * (1.0 - 0.38 * floorShadow(p.xz));
 }
@@ -386,7 +390,7 @@ vec3 glassEdge(vec3 p, vec3 n, vec3 rd, float aa, inout vec3 thr) {
   edge += inner * (vec3(0.81, 0.94, 1.0) * (0.18 + 0.68 * glint + 0.29 * graze) + 0.40 * lamp);
   float bounceLine = polishedLine(chamfer - 0.34 - 0.19 * card, 0.043, aa / max(0.001, width));
   edge += (0.31 + 0.78 * glint) * vec3(0.47, 0.59, 0.61) * bounceLine;
-  edge += vec3(0.55, 0.68, 0.70) * caustic * band;
+  edge += ${vec(studio.causticTint)} * (1.35 * caustic) * band;
   // A polished return on the adjacent wall is visible through the seam.
   float detail = 1.0 - smoothstep(0.06, 0.25, aa / max(0.001, width));
   float reflection = 0.5 + 0.5 * detail * sin(10.0 * card + 3.4 * slope + 11.0 * chamfer);
