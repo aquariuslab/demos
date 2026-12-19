@@ -72,6 +72,10 @@ function loadEscapeInputs(ex, msg, reserveBytes) {
     if (msg.blaBytes && msg.blaBytes.byteLength > 0) {
       new Uint8Array(ex.memory.buffer, ex.ss_brot_bla_ptr(), msg.blaBytes.byteLength).set(msg.blaBytes);
     }
+    if (msg.pagedMeta && typeof ex.ss_brot_sync_paged_meta === 'function') {
+      const pm = msg.pagedMeta;
+      ex.ss_brot_sync_paged_meta(pm.totalLen | 0, pm.dynPage | 0, pm.tailPage | 0, pm.pageBlaCnt | 0, pm.blaMode | 0);
+    }
   }
   return true;
 }
@@ -184,6 +188,9 @@ self.onmessage = async (ev) => {
       const u=new Float64Array(ex.memory.buffer,ex.ss_brot_uniforms_ptr(),64);
       if(msg.uniforms)u.set(msg.uniforms);
       if(msg.op==='open'){
+        if(msg.filamentSheets && msg.filamentSheets.length > 0){
+          new Float64Array(ex.memory.buffer, ex.ss_brot_ref_orbit_ptr(), msg.filamentSheets.length).set(msg.filamentSheets);
+        }
         lastPreparedGen=-1;
         frame=null;
       }else if(msg.op==='plan'){
@@ -316,6 +323,9 @@ self.onmessage = async (ev) => {
         pscaleMant: msg.uniforms[15],
         pscaleExp: msg.uniforms[16],
       };
+    }
+    if (msg.filamentSheets && msg.filamentSheets.length > 0) {
+      new Float64Array(ex.memory.buffer, ex.ss_brot_ref_orbit_ptr(), msg.filamentSheets.length).set(msg.filamentSheets);
     }
     ex.ss_brot_metro_clear((metroW * metroH) >>> 0);
     self.postMessage({ type: 'metro_reset_done', sessionId: msg.sessionId, workerId: laneId });

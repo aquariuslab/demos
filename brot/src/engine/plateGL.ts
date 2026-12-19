@@ -3,8 +3,10 @@
 export type OpticalCanvas = HTMLCanvasElement & {
   pendingOptics?: {
     gl: WebGL2RenderingContext;
-    program: WebGLProgram;
+    program: WebGLProgram | null;
     source: string;
+    earlyLost?: boolean;
+    detachEarly?: () => void;
   };
 };
 
@@ -32,9 +34,33 @@ export function linkPlate(gl: WebGL2RenderingContext, source: string): WebGLProg
 
 export function startOptics(canvas: OpticalCanvas, source: string) {
   // Begin translation while the entry script and the vessel are in flight.
-  // If no context can be created the regular CPU path is still available.
+  // Register context-loss prevention immediately so a pre-frame-1 loss stays restorable.
   const gl = openPlate(canvas);
   if (!gl) return;
-  gl.getExtension("KHR_parallel_shader_compile");
-  canvas.pendingOptics = {gl, program: linkPlate(gl, source), source};
+  const entry: NonNullable<OpticalCanvas["pendingOptics"]> = {
+    gl,
+    program: null,
+    source,
+    earlyLost: gl.isContextLost?.() === true,
+  };
+  const onEarlyLost = (e: Event) => {
+    e.preventDefault();
+    entry.earlyLost = true;
+    entry.program = null;
+  };
+  const onEarlyRestored = () => {
+    entry.earlyLost = false;
+    entry.program = null;
+  };
+  canvas.addEventListener?.("webglcontextlost", onEarlyLost);
+  canvas.addEventListener?.("webglcontextrestored", onEarlyRestored);
+  entry.detachEarly = () => {
+    canvas.removeEventListener?.("webglcontextlost", onEarlyLost);
+    canvas.removeEventListener?.("webglcontextrestored", onEarlyRestored);
+  };
+  if (!entry.earlyLost) {
+    gl.getExtension("KHR_parallel_shader_compile");
+    entry.program = linkPlate(gl, source);
+  }
+  canvas.pendingOptics = entry;
 }

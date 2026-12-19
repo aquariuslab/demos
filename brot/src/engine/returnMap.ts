@@ -190,7 +190,7 @@ export function returnMap(u:Float64Array,re:bigint,im:bigint){
   carryOrder(u,skip);
   u[60]=skip;u[61]=dx;u[62]=dy;u[63]=1;
   // The local budget counts only the continuation after the return.
-  u[8]=Math.min(100000,Math.max(remaining,u[8]-skip));
+  u[8]=Math.max(remaining,u[8]-skip);
   if("x" in point){
     // Preserve the two cycle points as non-overlapping binary64 pairs.
     const split=(slot:number,x:bigint)=>{

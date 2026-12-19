@@ -200,6 +200,15 @@ typedef struct {
     int32_t ea, eb, er, pad;
 } BlaNode; /* exactly 56 bytes */
 
+typedef struct {
+    double a00, a01, a10, a11;
+    double b00, b01, b10, b11;
+    double rad_m;
+    int32_t ea, eb, er, pad;
+} RealBlaNode; /* exactly 88 bytes; 1303 fit inside g_bla_nodes (114688 B) with 0 B slab growth */
+_Static_assert(sizeof(RealBlaNode) == 88, "real bla size");
+_Static_assert(1024 * sizeof(RealBlaNode) <= BROT_BLA_MAX_NODES * sizeof(BlaNode), "real bla overlay");
+
 /* The 60-bit addition cutoff below permits at most a few spare bits
  * in each mantissa. A 40-bit slack on both sides can discard the larger
  * operand when the exponents are far apart. */
@@ -328,6 +337,38 @@ static inline double cexp_to_double_re(CExp a) {
 static inline double cexp_to_double_im(CExp a) {
     if (a.e < -900) return 0.0;
     return ss_ldexp(a.i, a.e);
+}
+
+static inline CExp rmat_mul_cexp(double m00, double m01, double m10, double m11, int32_t em, CExp v) {
+    if (v.r == 0.0 && v.i == 0.0) {
+        CExp z = {0.0, 0.0, -1000000};
+        return z;
+    }
+    return cexp_norm(m00 * v.r + m01 * v.i, m10 * v.r + m11 * v.i, em + v.e);
+}
+
+/* Exact |X + dm*2^de| - |X| without underflow down to 2^-100000 */
+static inline void diffabs_se(double X, double dm, int32_t de, double *out_m, int32_t *out_e) {
+    if (dm == 0.0) { *out_m = 0.0; *out_e = -1000000; return; }
+    if (X == 0.0) { *out_m = ss_fabs(dm); *out_e = de; return; }
+    double h = (X >= 0.0) ? dm : -dm;
+    if (h >= 0.0) { *out_m = h; *out_e = de; return; }
+    double aX = ss_fabs(X);
+    int32_t eX = ss_ilogb_pos(aX);
+    if (de < eX - 55) { *out_m = h; *out_e = de; return; }
+    double aXs = ss_ldexp(aX, -eX);
+    double hs = ss_ldexp(h, de - eX);
+    if (aXs + hs >= 0.0) {
+        *out_m = h; *out_e = de;
+    } else {
+        *out_m = -(2.0 * aXs + hs); *out_e = eX;
+    }
+}
+
+static inline CExp cexp_from_se(double rm, int32_t re, double im, int32_t ie) {
+    CExp a = cexp_norm(rm, 0.0, re);
+    CExp b = cexp_norm(0.0, im, ie);
+    return cexp_add(a, b);
 }
 
 /* =========================================================================
@@ -508,6 +549,12 @@ static int32_t  g_bla_level_off[BROT_BLA_LEVELS];
 static int32_t  g_bla_level_cnt[BROT_BLA_LEVELS];
 static int32_t  g_bla_level_num = 0;
 static int32_t  g_ref_len = 0;
+static int32_t  g_total_ref_len = 0;
+static int32_t  g_dyn_page_idx = -1;
+static int32_t  g_tail_page_idx = -1;
+static int32_t  g_missed_page = -1;
+static int32_t  g_page_bla_cnt = 0;
+static int32_t  g_bla_mode = 0;
 static double   g_frame_nu0 = 4.0;
 static double   g_frame_nu_span = 40.0;
 static double   g_probe_out[8]; /* [0]=iter, [1]=escaped, [2]=smooth, [3]=de_px, [4]=rebases */
@@ -606,6 +653,12 @@ typedef struct {
     int32_t  bla_level_cnt[BROT_BLA_LEVELS];
     int32_t  bla_level_num;
     int32_t  ref_len;
+    int32_t  total_ref_len;
+    int32_t  dyn_page_idx;
+    int32_t  tail_page_idx;
+    int32_t  missed_page;
+    int32_t  page_bla_cnt;
+    int32_t  bla_mode;
     double   frame_nu0;
     double   frame_nu_span;
     double   probe_out[8];
@@ -638,6 +691,9 @@ BROT_EXPORT uint32_t br_lane_bind(uint32_t i) {
     if(i>=6 || lane_addr)return 0;
     lane_addr=(uintptr_t)ss_v12_rgba_ptr()+LANE_STRIDE*i+LANE_STACK;
     __builtin_memset(br_private,0,sizeof(*br_private));
+    br_private->dyn_page_idx=-1;
+    br_private->tail_page_idx=-1;
+    br_private->missed_page=-1;
     br_private->frame_nu0=4.;
     br_private->frame_nu_span=40.;
     return (uint32_t)sizeof(BrLane);
@@ -668,6 +724,12 @@ BROT_EXPORT uint32_t br_lane_field(uint32_t slot,uint32_t start,uint32_t n,uint3
 #define g_bla_level_cnt (*(lane_addr ? &br_private->bla_level_cnt : &g_bla_level_cnt))
 #define g_bla_level_num (*(lane_addr ? &br_private->bla_level_num : &g_bla_level_num))
 #define g_ref_len (*(lane_addr ? &br_private->ref_len : &g_ref_len))
+#define g_total_ref_len (*(lane_addr ? &br_private->total_ref_len : &g_total_ref_len))
+#define g_dyn_page_idx (*(lane_addr ? &br_private->dyn_page_idx : &g_dyn_page_idx))
+#define g_tail_page_idx (*(lane_addr ? &br_private->tail_page_idx : &g_tail_page_idx))
+#define g_missed_page (*(lane_addr ? &br_private->missed_page : &g_missed_page))
+#define g_page_bla_cnt (*(lane_addr ? &br_private->page_bla_cnt : &g_page_bla_cnt))
+#define g_bla_mode (*(lane_addr ? &br_private->bla_mode : &g_bla_mode))
 #define g_frame_nu0 (*(lane_addr ? &br_private->frame_nu0 : &g_frame_nu0))
 #define g_frame_nu_span (*(lane_addr ? &br_private->frame_nu_span : &g_frame_nu_span))
 #define g_probe_out (*(lane_addr ? &br_private->probe_out : &g_probe_out))
@@ -805,6 +867,17 @@ BROT_EXPORT uint8_t  *ss_brot_bla_ptr(void)       { return (uint8_t *)g_bla_node
 BROT_EXPORT double   *ss_brot_probe_out_ptr(void) { return g_probe_out; }
 BROT_EXPORT uint32_t  ss_brot_last_glitch_rebases(void) { return g_last_rebases; }
 BROT_EXPORT uint32_t  ss_brot_metro_last_accepted(void) { return g_metro_last_accepted; }
+BROT_EXPORT int32_t   ss_brot_missed_page(void) { return g_missed_page; }
+BROT_EXPORT uint32_t  ss_brot_total_ref_len(void) { return (uint32_t)(g_total_ref_len > 0 ? g_total_ref_len : g_ref_len); }
+BROT_EXPORT void      ss_brot_sync_paged_meta(int32_t total_len, int32_t dyn_page, int32_t tail_page, int32_t page_bla_cnt, int32_t bla_mode) {
+    g_total_ref_len = total_len;
+    g_ref_len = total_len > BROT_REF_MAX_LEN ? BROT_REF_MAX_LEN : total_len;
+    g_dyn_page_idx = dyn_page;
+    g_tail_page_idx = tail_page;
+    g_missed_page = -1;
+    g_page_bla_cnt = page_bla_cnt;
+    g_bla_mode = bla_mode;
+}
 
 BROT_EXPORT uint32_t ss_brot_working_slab_bytes(void) {
     return (uint32_t)(sizeof(g_uniforms) + sizeof(g_center_re) + sizeof(g_center_im) +
@@ -816,8 +889,40 @@ BROT_EXPORT uint32_t ss_brot_working_slab_bytes(void) {
 }
 
 /* =========================================================================
- * Reference Orbit (Q32.736) + Bilinear Approximation (BLA) Builder
+ * Reference Orbit (Q32.736 & Pass H Paged) + Generalized BLA Builder
  * ========================================================================= */
+
+static inline int ref_orbit_at(int32_t idx, double *out_r, double *out_i) {
+    int32_t tot = g_total_ref_len > 0 ? g_total_ref_len : g_ref_len;
+    if (idx < 0 || idx >= tot) return 0;
+    if (g_page_bla_cnt == 0) {
+        *out_r = g_ref_orbit[idx * 2];
+        *out_i = g_ref_orbit[idx * 2 + 1];
+        return 1;
+    }
+    int32_t pg = idx >> 10;
+    int32_t off = idx & 1023;
+    int32_t slot;
+    if (pg < 6) {
+        slot = pg;
+    } else if (pg == g_tail_page_idx) {
+        slot = 7;
+    } else if (pg == g_dyn_page_idx) {
+        slot = 6;
+    } else {
+        g_missed_page = pg;
+        return 0;
+    }
+    int32_t base = ((slot << 10) + off) * 2;
+    *out_r = g_ref_orbit[base];
+    *out_i = g_ref_orbit[base + 1];
+    return 1;
+}
+
+static inline BlaNode bla_invalid(void) {
+    BlaNode n = {0.0, 0.0, 0.0, 0.0, 0.0, -1000000, -1000000, -1000000, 0};
+    return n;
+}
 
 static BlaNode bla_step1(double zr, double zi) {
     BlaNode n;
@@ -842,6 +947,72 @@ static BlaNode bla_step1(double zr, double zi) {
         n.er = r.e;
     }
     return n;
+}
+
+static BlaNode bla_step1_fam(int32_t family, double zr, double zi, double power, int32_t nova) {
+    if (family == BROT_FAM_MANDELBROT) return bla_step1(zr, zi);
+    double m2 = zr * zr + zi * zi;
+    if (family == BROT_FAM_JULIA) {
+        if (m2 > 1.97 * 1.97 || m2 < 1e-18) return bla_invalid();
+        CExp A = cexp_from_double(2.0 * zr, 2.0 * zi);
+        RExp r = rexp_min(rexp_mul(cexp_abs(A), rexp_norm(1e-17, 0)), rexp_norm(1e-9, 0));
+        BlaNode n = {A.r, A.i, 0.0, 0.0, r.m, A.e, -1000000, r.e, 0};
+        return n;
+    }
+    if (family == BROT_FAM_MULTIBROT) {
+        if (m2 > 1.95 * 1.95 || m2 < 1e-12) return bla_invalid();
+        double z2r = zr * zr - zi * zi, z2i = 2.0 * zr * zi;
+        double ar, ai;
+        if (power > 3.5) {
+            ar = 4.0 * (z2r * zr - z2i * zi);
+            ai = 4.0 * (z2r * zi + z2i * zr);
+        } else {
+            ar = 3.0 * z2r;
+            ai = 3.0 * z2i;
+        }
+        CExp A = cexp_from_double(ar, ai);
+        RExp r = rexp_min(rexp_norm(ss_sqrt(m2) * 1e-17, 0), rexp_norm(1e-10, 0));
+        BlaNode n = {A.r, A.i, 1.0, 0.0, r.m, A.e, 0, r.e, 0};
+        return n;
+    }
+    if (family == BROT_FAM_NEWTON) {
+        /* Never skip near pole, infinity, root lobe |z^d - 1| < 0.125, or sector boundary */
+        if (m2 < 0.0625 || m2 > 256.0) return bla_invalid();
+        int five = (power > 4.0);
+        double dd = five ? 5.0 : 3.0;
+        double kd = (dd - 1.0) / dd;
+        double pr = zr * zr - zi * zi, pi = 2.0 * zr * zi;
+        if (five) {
+            double qr = pr * pr - pi * pi;
+            pi = 2.0 * pr * pi;
+            pr = qr;
+        }
+        double zdr = pr * zr - pi * zi, zdi = pr * zi + pi * zr;
+        double Fr = zdr - 1.0, Fi = zdi;
+        if (Fr * Fr + Fi * Fi < 0.015625) return bla_invalid();
+        /* Keep margin away from sector rays so sector-change tracking is never skipped */
+        double ax = ss_fabs(zr), ay = ss_fabs(zi);
+        double r_abs = ss_sqrt(m2);
+        if (!five) {
+            if (zr < 0.0 && ay < 0.02 * r_abs) return bla_invalid();
+            if (zr > 0.0 && ss_fabs(ay - 1.7320508075688772 * zr) < 0.04 * r_abs) return bla_invalid();
+        } else {
+            if (zr < 0.0 && ay < 0.02 * r_abs) return bla_invalid();
+            if (ss_fabs(ay - 0.7265425280053609 * ax) < 0.04 * r_abs) return bla_invalid();
+            if (ss_fabs(0.3090169943749474 * ay + 0.9510565162951535 * zr) < 0.04 * r_abs) return bla_invalid();
+        }
+        double zm2 = zdr * zdr + zdi * zdi;
+        double sr = kd * (1.0 - zdr / zm2);
+        double si = kd * (zdi / zm2);
+        CExp A = cexp_from_double(sr, si);
+        double n2_abs = (dd - 1.0) / ss_max(1e-12, ss_sqrt(zm2) * r_abs);
+        RExp aabs = cexp_abs(A);
+        if (aabs.m <= 0.0) return bla_invalid();
+        RExp r = rexp_min(rexp_div(rexp_mul(aabs, rexp_norm(1e-17, 0)), rexp_norm(n2_abs + 1.0, 0)), rexp_norm(1e-10, 0));
+        BlaNode n = {A.r, A.i, nova ? 1.0 : 0.0, 0.0, r.m, A.e, nova ? 0 : -1000000, r.e, 0};
+        return n;
+    }
+    return bla_invalid();
 }
 
 static BlaNode bla_merge(BlaNode X, BlaNode Y, RExp dc_bound) {
@@ -874,11 +1045,124 @@ static BlaNode bla_merge(BlaNode X, BlaNode Y, RExp dc_bound) {
     return out;
 }
 
+static inline RealBlaNode real_bla_invalid(void) {
+    RealBlaNode n = {0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0, -1000000,-1000000,-1000000,0};
+    return n;
+}
+
+static inline void rmat_norm(double *m00, double *m01, double *m10, double *m11, int32_t *e) {
+    double ma = ss_max(ss_max(ss_fabs(*m00), ss_fabs(*m01)), ss_max(ss_fabs(*m10), ss_fabs(*m11)));
+    if (ma == 0.0) {
+        *m00 = *m01 = *m10 = *m11 = 0.0;
+        *e = -1000000;
+        return;
+    }
+    int32_t de = ss_ilogb_pos(ma);
+    if (de > 2 || de < -2) {
+        *m00 = ss_ldexp(*m00, -de);
+        *m01 = ss_ldexp(*m01, -de);
+        *m10 = ss_ldexp(*m10, -de);
+        *m11 = ss_ldexp(*m11, -de);
+        *e += de;
+    }
+}
+
+static RealBlaNode real_bla_step1(int32_t family, double zr, double zi) {
+    double m2 = zr * zr + zi * zi;
+    if (m2 > 1.97 * 1.97) return real_bla_invalid();
+    RealBlaNode n;
+    n.b00 = 1.0; n.b01 = 0.0; n.b10 = 0.0; n.b11 = 1.0; n.eb = 0; n.pad = 0;
+    double a00, a01, a10, a11;
+    RExp rad;
+    if (family == BROT_FAM_BURNING_SHIP) {
+        double ax = ss_fabs(zr), ay = ss_fabs(zi);
+        double min_axis = ss_min(ax, ay);
+        if (min_axis < 1e-12) return real_bla_invalid();
+        double sx = zr >= 0.0 ? 1.0 : -1.0;
+        double sy = zi >= 0.0 ? 1.0 : -1.0;
+        a00 = 2.0 * zr;       a01 = -2.0 * zi;
+        a10 = 2.0 * sx * ay;  a11 = 2.0 * ax * sy;
+        RExp fold_safe = rexp_norm(0.25 * min_axis, 0);
+        RExp lin_safe  = rexp_norm(2.0 * ss_sqrt(m2) * 1e-17, 0);
+        rad = rexp_min(fold_safe, rexp_min(lin_safe, rexp_norm(1e-9, 0)));
+    } else {
+        /* Tricorn: conj(z)^2 + c -> (x^2 - y^2 + cr, -2xy + ci) */
+        a00 =  2.0 * zr; a01 = -2.0 * zi;
+        a10 = -2.0 * zi; a11 = -2.0 * zr;
+        rad = rexp_min(rexp_norm(2.0 * ss_sqrt(m2) * 1e-17, 0), rexp_norm(1e-9, 0));
+    }
+    int32_t ea = 0;
+    rmat_norm(&a00, &a01, &a10, &a11, &ea);
+    n.a00 = a00; n.a01 = a01; n.a10 = a10; n.a11 = a11; n.ea = ea;
+    n.rad_m = rad.m; n.er = rad.e;
+    return n;
+}
+
+static RealBlaNode real_bla_merge(RealBlaNode X, RealBlaNode Y, RExp dc_bound) {
+    if (X.rad_m <= 0.0 || Y.rad_m <= 0.0) return real_bla_invalid();
+    RealBlaNode out;
+    out.pad = 0;
+    /* A = Y.A * X.A */
+    double a00 = Y.a00 * X.a00 + Y.a01 * X.a10;
+    double a01 = Y.a00 * X.a01 + Y.a01 * X.a11;
+    double a10 = Y.a10 * X.a00 + Y.a11 * X.a10;
+    double a11 = Y.a10 * X.a01 + Y.a11 * X.a11;
+    int32_t ea = X.ea + Y.ea;
+    rmat_norm(&a00, &a01, &a10, &a11, &ea);
+
+    /* P = Y.A * X.B */
+    double p00 = Y.a00 * X.b00 + Y.a01 * X.b10;
+    double p01 = Y.a00 * X.b01 + Y.a01 * X.b11;
+    double p10 = Y.a10 * X.b00 + Y.a11 * X.b10;
+    double p11 = Y.a10 * X.b01 + Y.a11 * X.b11;
+    int32_t ep = Y.ea + X.eb;
+    rmat_norm(&p00, &p01, &p10, &p11, &ep);
+
+    /* B = P + Y.B */
+    double b00, b01, b10, b11;
+    int32_t eb;
+    if (ep < Y.eb) {
+        int32_t diff = Y.eb - ep;
+        if (diff > 60) {
+            b00 = Y.b00; b01 = Y.b01; b10 = Y.b10; b11 = Y.b11; eb = Y.eb;
+        } else {
+            double s = ss_ldexp(1.0, -diff);
+            b00 = Y.b00 + p00 * s; b01 = Y.b01 + p01 * s;
+            b10 = Y.b10 + p10 * s; b11 = Y.b11 + p11 * s; eb = Y.eb;
+        }
+    } else {
+        int32_t diff = ep - Y.eb;
+        if (diff > 60) {
+            b00 = p00; b01 = p01; b10 = p10; b11 = p11; eb = ep;
+        } else {
+            double s = ss_ldexp(1.0, -diff);
+            b00 = p00 + Y.b00 * s; b01 = p01 + Y.b01 * s;
+            b10 = p10 + Y.b10 * s; b11 = p11 + Y.b11 * s; eb = ep;
+        }
+    }
+    rmat_norm(&b00, &b01, &b10, &b11, &eb);
+
+    RExp xa_norm = rexp_norm(ss_max(ss_fabs(X.a00) + ss_fabs(X.a10), ss_fabs(X.a01) + ss_fabs(X.a11)), X.ea);
+    RExp xb_norm = rexp_norm(ss_max(ss_fabs(X.b00) + ss_fabs(X.b10), ss_fabs(X.b01) + ss_fabs(X.b11)), X.eb);
+    RExp xr = {X.rad_m, X.er};
+    RExp yr = {Y.rad_m, Y.er};
+    RExp r_mid = rexp_sub_pos(yr, rexp_mul(xb_norm, dc_bound));
+    RExp r_from_y = (xa_norm.m > 0.0 && r_mid.m > 0.0) ? rexp_div(r_mid, xa_norm) : rexp_norm(0.0, 0);
+    RExp rad = rexp_min(xr, r_from_y);
+
+    out.a00 = a00; out.a01 = a01; out.a10 = a10; out.a11 = a11; out.ea = ea;
+    out.b00 = b00; out.b01 = b01; out.b10 = b10; out.b11 = b11; out.eb = eb;
+    out.rad_m = rad.m; out.er = rad.e;
+    return out;
+}
+
 static void rebuild_bla_table_offsets(int32_t ref_len) {
+    int32_t max_nodes = (g_page_bla_cnt > 0) ? 1024 : BROT_BLA_MAX_NODES;
+    if (g_page_bla_cnt > 0 && ref_len > 4096) ref_len = 4096;
     int32_t cnt = ref_len / BROT_BLA_MIN_STEP;
     int32_t off = 0;
     int32_t lvl = 0;
-    while (cnt > 0 && lvl < BROT_BLA_LEVELS && off + cnt <= BROT_BLA_MAX_NODES) {
+    while (cnt > 0 && lvl < BROT_BLA_LEVELS && off + cnt <= max_nodes) {
         g_bla_level_off[lvl] = off;
         g_bla_level_cnt[lvl] = cnt;
         off += cnt;
@@ -886,6 +1170,371 @@ static void rebuild_bla_table_offsets(int32_t ref_len) {
         lvl++;
     }
     g_bla_level_num = lvl;
+}
+
+static void rebuild_real_bla_offsets(int32_t ref_len) {
+    int32_t max_nodes = (g_page_bla_cnt > 0) ? 512 : 1024;
+    if (g_page_bla_cnt > 0 && ref_len > 4096) ref_len = 4096;
+    int32_t cnt = ref_len / 16;
+    int32_t off = 0;
+    int32_t lvl = 0;
+    while (cnt > 0 && lvl < BROT_BLA_LEVELS && off + cnt <= max_nodes) {
+        g_bla_level_off[lvl] = off;
+        g_bla_level_cnt[lvl] = cnt;
+        off += cnt;
+        cnt >>= 1;
+        lvl++;
+    }
+    g_bla_level_num = lvl;
+}
+
+static int32_t holo_bla_lookup(int32_t ref_idx, int32_t max_step, RExp d_l1, const BlaNode **out_bn) {
+    if (g_bla_mode != 1 || max_step < BROT_BLA_MIN_STEP) return 0;
+    /* 1. Try 1024-step Pass H Page-BLA hierarchy (slots 1024..2046) */
+    if (g_page_bla_cnt > 0 && (ref_idx & 1023) == 0 && max_step >= 1024) {
+        int32_t pg = ref_idx >> 10;
+        if (pg < g_page_bla_cnt) {
+            int32_t max_lvl = 0;
+            while (((g_page_bla_cnt >> (max_lvl + 1)) > 0) && (max_lvl < 9)) max_lvl++;
+            for (int32_t lvl = max_lvl; lvl >= 0; --lvl) {
+                int32_t pg_step = 1 << lvl;
+                int32_t step = pg_step << 10;
+                if ((pg & (pg_step - 1)) != 0 || step > max_step) continue;
+                int32_t idx = pg >> lvl;
+                if (idx >= (g_page_bla_cnt >> lvl)) continue;
+                int32_t off = 1024, cap = 512;
+                for (int32_t k = 0; k < lvl; ++k) { off += cap; cap >>= 1; }
+                const BlaNode *bn = &g_bla_nodes[off + idx];
+                if (bn->rad_m <= 0.0) continue;
+                RExp rad = {bn->rad_m, bn->er};
+                if (rexp_lt(d_l1, rad)) {
+                    *out_bn = bn;
+                    return step;
+                }
+            }
+        }
+    }
+    /* 2. Fine BLA tree for resident prefix (slots 0..1022 or 0..2046) */
+    if (g_bla_level_num > 0 && (ref_idx & (BROT_BLA_MIN_STEP - 1)) == 0) {
+        int32_t fine_limit = g_bla_level_cnt[0] * BROT_BLA_MIN_STEP;
+        if (ref_idx < fine_limit) {
+            for (int32_t lvl = g_bla_level_num - 1; lvl >= 0; --lvl) {
+                int32_t step = BROT_BLA_MIN_STEP << lvl;
+                if ((ref_idx & (step - 1)) != 0) continue;
+                if (ref_idx + step > fine_limit || step > max_step) continue;
+                int32_t ni = g_bla_level_off[lvl] + (ref_idx >> (3 + lvl));
+                const BlaNode *bn = &g_bla_nodes[ni];
+                if (bn->rad_m <= 0.0) continue;
+                RExp rad = {bn->rad_m, bn->er};
+                if (rexp_lt(d_l1, rad)) {
+                    *out_bn = bn;
+                    return step;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+static int32_t real_bla_lookup(int32_t ref_idx, int32_t max_step, RExp d_l1, const RealBlaNode **out_bn) {
+    if (g_bla_mode != 2 || max_step < 16) return 0;
+    const RealBlaNode *rbla = (const RealBlaNode *)(const void *)g_bla_nodes;
+    /* 1. Try 1024-step Pass H Real Page-BLA hierarchy (slots 512..1022) */
+    if (g_page_bla_cnt > 0 && (ref_idx & 1023) == 0 && max_step >= 1024) {
+        int32_t pg = ref_idx >> 10;
+        if (pg < g_page_bla_cnt) {
+            int32_t max_lvl = 0;
+            while (((g_page_bla_cnt >> (max_lvl + 1)) > 0) && (max_lvl < 8)) max_lvl++;
+            for (int32_t lvl = max_lvl; lvl >= 0; --lvl) {
+                int32_t pg_step = 1 << lvl;
+                int32_t step = pg_step << 10;
+                if ((pg & (pg_step - 1)) != 0 || step > max_step) continue;
+                int32_t idx = pg >> lvl;
+                if (idx >= (g_page_bla_cnt >> lvl)) continue;
+                int32_t off = 512, cap = 256;
+                for (int32_t k = 0; k < lvl; ++k) { off += cap; cap >>= 1; }
+                const RealBlaNode *bn = &rbla[off + idx];
+                if (bn->rad_m <= 0.0) continue;
+                RExp rad = {bn->rad_m, bn->er};
+                if (rexp_lt(d_l1, rad)) {
+                    *out_bn = bn;
+                    return step;
+                }
+            }
+        }
+    }
+    /* 2. Fine Real BLA tree (min step = 16) */
+    if (g_bla_level_num > 0 && (ref_idx & 15) == 0) {
+        int32_t fine_limit = g_bla_level_cnt[0] * 16;
+        if (ref_idx < fine_limit) {
+            for (int32_t lvl = g_bla_level_num - 1; lvl >= 0; --lvl) {
+                int32_t step = 16 << lvl;
+                if ((ref_idx & (step - 1)) != 0) continue;
+                if (ref_idx + step > fine_limit || step > max_step) continue;
+                int32_t ni = g_bla_level_off[lvl] + (ref_idx >> (4 + lvl));
+                const RealBlaNode *bn = &rbla[ni];
+                if (bn->rad_m <= 0.0) continue;
+                RExp rad = {bn->rad_m, bn->er};
+                if (rexp_lt(d_l1, rad)) {
+                    *out_bn = bn;
+                    return step;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+static double  g_nova_bla_mkx = 1.0;
+static double  g_nova_bla_mky = 0.0;
+static int32_t g_nova_bla_mark_next = 1;
+
+static inline BlaNode bla_step1_with_nova_guard(
+    int32_t family, int32_t step_idx, double zr, double zi, double power, int32_t nova,
+    double *mkx, double *mky, int32_t *mark_next
+) {
+    if (family == BROT_FAM_NEWTON && nova) {
+        int invalid = 0;
+        double m2 = zr * zr + zi * zi;
+        if (step_idx > 0) {
+            double ex = zr - *mkx, ey = zi - *mky;
+            if (ex * ex + ey * ey < 4.0e-6 * ss_max(1.0, m2)) invalid = 1;
+        }
+        if (step_idx == *mark_next) {
+            *mkx = zr; *mky = zi;
+            if (*mark_next < (1 << 29)) *mark_next <<= 1;
+            invalid = 1;
+        }
+        if (invalid) return bla_invalid();
+    }
+    return bla_step1_fam(family, zr, zi, power, nova);
+}
+
+static int32_t build_fine_bla_for_family(int32_t family, int32_t prefix_len, RExp dc_bound) {
+    int32_t total = 0;
+    if (family == BROT_FAM_BURNING_SHIP || family == BROT_FAM_TRICORN) {
+        if (prefix_len < 16) { g_bla_level_num = 0; return 0; }
+        RealBlaNode *rbla = (RealBlaNode *)(void *)g_bla_nodes;
+        g_bla_mode = 2;
+        rebuild_real_bla_offsets(prefix_len);
+        int32_t l0_cnt = g_bla_level_cnt[0];
+        for (int32_t idx = 0; idx < l0_cnt; ++idx) {
+            int32_t base_n = idx * 16;
+            RealBlaNode acc = real_bla_step1(family, g_ref_orbit[base_n * 2], g_ref_orbit[base_n * 2 + 1]);
+            for (int32_t k = 1; k < 16; ++k) {
+                RealBlaNode nxt = real_bla_step1(family, g_ref_orbit[(base_n + k) * 2], g_ref_orbit[(base_n + k) * 2 + 1]);
+                acc = real_bla_merge(acc, nxt, dc_bound);
+            }
+            rbla[idx] = acc;
+        }
+        total = l0_cnt;
+        for (int32_t lvl = 1; lvl < g_bla_level_num; ++lvl) {
+            int32_t prev_off = g_bla_level_off[lvl - 1];
+            int32_t cur_off  = g_bla_level_off[lvl];
+            int32_t cur_cnt  = g_bla_level_cnt[lvl];
+            for (int32_t i = 0; i < cur_cnt; ++i) {
+                rbla[cur_off + i] = real_bla_merge(rbla[prev_off + i * 2], rbla[prev_off + i * 2 + 1], dc_bound);
+            }
+            total += cur_cnt;
+        }
+        return total;
+    }
+    if (family == BROT_FAM_MANDELBROT || family == BROT_FAM_JULIA ||
+        family == BROT_FAM_MULTIBROT || family == BROT_FAM_NEWTON) {
+        if (prefix_len < BROT_BLA_MIN_STEP) { g_bla_level_num = 0; return 0; }
+        double power = g_uniforms[U_POWER];
+        int32_t nova = (int32_t)g_uniforms[U_NOVA_FLAG];
+        g_bla_mode = 1;
+        rebuild_bla_table_offsets(prefix_len);
+        double mkx = 1.0, mky = 0.0;
+        int32_t mark_next = 1;
+        int32_t l0_cnt = g_bla_level_cnt[0];
+        for (int32_t idx = 0; idx < l0_cnt; ++idx) {
+            int32_t base_n = idx * BROT_BLA_MIN_STEP;
+            BlaNode acc = bla_step1_with_nova_guard(family, base_n, g_ref_orbit[base_n * 2], g_ref_orbit[base_n * 2 + 1], power, nova, &mkx, &mky, &mark_next);
+            for (int32_t k = 1; k < BROT_BLA_MIN_STEP; ++k) {
+                BlaNode nxt = bla_step1_with_nova_guard(family, base_n + k, g_ref_orbit[(base_n + k) * 2], g_ref_orbit[(base_n + k) * 2 + 1], power, nova, &mkx, &mky, &mark_next);
+                acc = bla_merge(acc, nxt, dc_bound);
+            }
+            g_bla_nodes[idx] = acc;
+        }
+        total = l0_cnt;
+        for (int32_t lvl = 1; lvl < g_bla_level_num; ++lvl) {
+            int32_t prev_off = g_bla_level_off[lvl - 1];
+            int32_t cur_off  = g_bla_level_off[lvl];
+            int32_t cur_cnt  = g_bla_level_cnt[lvl];
+            for (int32_t i = 0; i < cur_cnt; ++i) {
+                g_bla_nodes[cur_off + i] = bla_merge(
+                    g_bla_nodes[prev_off + i * 2],
+                    g_bla_nodes[prev_off + i * 2 + 1],
+                    dc_bound
+                );
+            }
+            total += cur_cnt;
+        }
+        return total;
+    }
+    g_bla_mode = 0;
+    g_bla_level_num = 0;
+    return 0;
+}
+
+static int tangent_family(int family);
+
+/* Pass H 1024-step page ingestion: JS writes page_len complex doubles into slot 6
+ * (g_ref_orbit + 6 * 2048), then calls ss_brot_ingest_ref_page. Builds exact 1024-step
+ * Page-BLA hierarchy in constant resident RAM (0 B heap growth past 100,000+ iterations). */
+BROT_EXPORT uint32_t ss_brot_ingest_ref_page(int32_t family, int32_t page_idx, int32_t page_len, int32_t is_final) {
+    if (page_idx < 0 || page_len < 1 || page_len > BROT_PAGE_STEPS) return 0;
+    RExp dc_bound = rexp_norm(g_uniforms[U_DC_BOUND_MANT], (int32_t)g_uniforms[U_DC_BOUND_EXP]);
+    if (dc_bound.m <= 0.0) dc_bound = rexp_norm(1e-17, 0);
+    int is_real = (family == BROT_FAM_BURNING_SHIP || family == BROT_FAM_TRICORN);
+    int is_holo = (family == BROT_FAM_MANDELBROT || family == BROT_FAM_JULIA ||
+                   family == BROT_FAM_MULTIBROT || family == BROT_FAM_NEWTON);
+
+    if (page_idx == 0) {
+        g_total_ref_len = 0;
+        g_ref_len = 0;
+        g_dyn_page_idx = -1;
+        g_tail_page_idx = -1;
+        g_missed_page = -1;
+        g_page_bla_cnt = 0;
+        g_bla_level_num = 0;
+        g_bla_mode = is_real ? 2 : (is_holo ? 1 : 0);
+        g_nova_bla_mkx = 1.0;
+        g_nova_bla_mky = 0.0;
+        g_nova_bla_mark_next = 1;
+#ifdef __wasm__
+        if (!lane_addr) {
+            known_len = known_run = packed_cached = 0;
+            orbit_prefix = 0;
+        }
+#endif
+    }
+
+    const double *src = g_ref_orbit + 6 * 2048;
+    if (page_idx < 6) {
+        double *dst = g_ref_orbit + page_idx * 2048;
+        for (int32_t i = 0; i < page_len * 2; ++i) dst[i] = src[i];
+    } else if (page_idx == 6) {
+        g_dyn_page_idx = 6;
+    } else {
+        double *dst = g_ref_orbit + 7 * 2048;
+        for (int32_t i = 0; i < page_len * 2; ++i) dst[i] = src[i];
+        g_tail_page_idx = page_idx;
+        if (page_idx > 7) g_dyn_page_idx = -1;
+    }
+
+#ifdef __wasm__
+    if (!lane_addr && page_idx < 8) {
+        int32_t base_n = page_idx * BROT_PAGE_STEPS;
+        int tf = tangent_family(family);
+        for (int32_t i = 0; i < page_len; ++i) {
+            double dr = src[i * 2], di = src[i * 2 + 1];
+            int32_t n = base_n + i;
+            if (tf) {
+                optical_orbit[2 * n] = (float)dr;
+                optical_orbit[2 * n + 1] = (float)di;
+            } else {
+                br_offer_orbit((uint32_t)n, dr, di);
+                ref_lo[2 * n] = 0.0;
+                ref_lo[2 * n + 1] = 0.0;
+            }
+        }
+    }
+#endif
+
+    /* Compose 1024-step Page-BLA leaf in upper half of g_bla_nodes */
+    if (page_len == BROT_PAGE_STEPS) {
+        if (is_holo && page_idx < 512) {
+            double power = g_uniforms[U_POWER];
+            int32_t nova = (int32_t)g_uniforms[U_NOVA_FLAG];
+            int32_t base_n = page_idx * BROT_PAGE_STEPS;
+            BlaNode acc = bla_step1_with_nova_guard(family, base_n, src[0], src[1], power, nova, &g_nova_bla_mkx, &g_nova_bla_mky, &g_nova_bla_mark_next);
+            for (int32_t k = 1; k < BROT_PAGE_STEPS; ++k) {
+                BlaNode nxt = bla_step1_with_nova_guard(family, base_n + k, src[k * 2], src[k * 2 + 1], power, nova, &g_nova_bla_mkx, &g_nova_bla_mky, &g_nova_bla_mark_next);
+                acc = bla_merge(acc, nxt, dc_bound);
+            }
+            g_bla_nodes[1024 + page_idx] = acc;
+            if (page_idx + 1 > g_page_bla_cnt) g_page_bla_cnt = page_idx + 1;
+        } else if (is_real && page_idx < 256) {
+            RealBlaNode *rbla = (RealBlaNode *)(void *)g_bla_nodes;
+            RealBlaNode acc = real_bla_step1(family, src[0], src[1]);
+            for (int32_t k = 1; k < BROT_PAGE_STEPS; ++k) {
+                RealBlaNode nxt = real_bla_step1(family, src[k * 2], src[k * 2 + 1]);
+                acc = real_bla_merge(acc, nxt, dc_bound);
+            }
+            rbla[512 + page_idx] = acc;
+            if (page_idx + 1 > g_page_bla_cnt) g_page_bla_cnt = page_idx + 1;
+        }
+    }
+
+    g_total_ref_len = page_idx * BROT_PAGE_STEPS + page_len;
+    g_ref_len = g_total_ref_len > BROT_REF_MAX_LEN ? BROT_REF_MAX_LEN : g_total_ref_len;
+
+    if (is_final) {
+        g_uniforms[U_REF_LEN] = (double)g_total_ref_len;
+        int32_t total_bla = 0;
+        if (g_total_ref_len <= BROT_REF_MAX_LEN) {
+            /* Entire orbit fits in 8 resident pages: use full fine BLA table */
+            g_page_bla_cnt = 0;
+            total_bla = build_fine_bla_for_family(family, g_total_ref_len, dc_bound);
+        } else {
+            /* Paged mode: build Page-BLA merge tree + fine BLA for pages 0..3 */
+            if (is_holo && g_page_bla_cnt > 0) {
+                int32_t cnt = g_page_bla_cnt >> 1;
+                int32_t prev_off = 1024, cap = 512;
+                int32_t cur_off = prev_off + cap;
+                total_bla += g_page_bla_cnt;
+                while (cnt > 0 && cap > 1) {
+                    for (int32_t i = 0; i < cnt; ++i) {
+                        g_bla_nodes[cur_off + i] = bla_merge(
+                            g_bla_nodes[prev_off + i * 2],
+                            g_bla_nodes[prev_off + i * 2 + 1],
+                            dc_bound
+                        );
+                    }
+                    total_bla += cnt;
+                    prev_off = cur_off;
+                    cap >>= 1;
+                    cur_off += cap;
+                    cnt >>= 1;
+                }
+                total_bla += build_fine_bla_for_family(family, 4096, dc_bound);
+            } else if (is_real && g_page_bla_cnt > 0) {
+                RealBlaNode *rbla = (RealBlaNode *)(void *)g_bla_nodes;
+                int32_t cnt = g_page_bla_cnt >> 1;
+                int32_t prev_off = 512, cap = 256;
+                int32_t cur_off = prev_off + cap;
+                total_bla += g_page_bla_cnt;
+                while (cnt > 0 && cap > 1) {
+                    for (int32_t i = 0; i < cnt; ++i) {
+                        rbla[cur_off + i] = real_bla_merge(
+                            rbla[prev_off + i * 2],
+                            rbla[prev_off + i * 2 + 1],
+                            dc_bound
+                        );
+                    }
+                    total_bla += cnt;
+                    prev_off = cur_off;
+                    cap >>= 1;
+                    cur_off += cap;
+                    cnt >>= 1;
+                }
+                total_bla += build_fine_bla_for_family(family, 4096, dc_bound);
+            }
+        }
+        g_uniforms[U_BLA_NODES] = (double)total_bla;
+        g_uniforms[U_BLA_LEVELS] = (double)g_bla_level_num;
+    }
+    return (uint32_t)g_total_ref_len;
+}
+
+BROT_EXPORT uint32_t ss_brot_load_dyn_page(int32_t page_idx, int32_t page_len) {
+    if (page_idx < 0 || page_len < 1 || page_len > BROT_PAGE_STEPS) return 0;
+    g_dyn_page_idx = page_idx;
+    g_missed_page = -1;
+    return (uint32_t)page_len;
 }
 
 static BigFix probe_coordinate(const uint32_t *words,double m,int exponent);
@@ -910,6 +1559,12 @@ BROT_EXPORT uint32_t ss_brot_build_ref_bla(int32_t family, int32_t max_iter) {
     if (max_iter < 1) max_iter = 1;
     int reserve=BROT_REF_MAX_LEN*(1+tangent_family(family));
     if (max_iter > reserve) max_iter = reserve;
+    g_total_ref_len = 0;
+    g_dyn_page_idx = -1;
+    g_tail_page_idx = -1;
+    g_missed_page = -1;
+    g_page_bla_cnt = 0;
+    g_bla_mode = 0;
 
     int32_t ref_len = 0;
     if(g_uniforms[63]==-1. && family==3){
@@ -929,7 +1584,7 @@ BROT_EXPORT uint32_t ss_brot_build_ref_bla(int32_t family, int32_t max_iter) {
             }
         }
 #endif
-        g_ref_len=len;g_uniforms[U_REF_LEN]=len;
+        g_ref_len=len;g_total_ref_len=len;g_uniforms[U_REF_LEN]=len;
         g_uniforms[U_BLA_NODES]=g_uniforms[U_BLA_LEVELS]=0.;
         return len;
     }
@@ -1089,43 +1744,21 @@ BROT_EXPORT uint32_t ss_brot_build_ref_bla(int32_t family, int32_t max_iter) {
 build_bounds:
 #endif
     g_ref_len = ref_len;
+    g_total_ref_len = ref_len;
     g_uniforms[U_REF_LEN] = (double)ref_len;
 
-    /* Build BLA tree for Mandelbrot */
+    /* Build generalized BLA tree across escape-time families */
     int32_t total_bla = 0;
-    if (family == BROT_FAM_MANDELBROT && ref_len >= BROT_BLA_MIN_STEP) {
+    int32_t bla_len = ref_len > BROT_REF_MAX_LEN ? BROT_REF_MAX_LEN : ref_len;
+    if (g_uniforms[63] == 0.0 &&
+        (family == BROT_FAM_MANDELBROT || family == BROT_FAM_JULIA ||
+         family == BROT_FAM_MULTIBROT || family == BROT_FAM_BURNING_SHIP ||
+         family == BROT_FAM_TRICORN)) {
         RExp dc_bound = rexp_norm(g_uniforms[U_DC_BOUND_MANT], (int32_t)g_uniforms[U_DC_BOUND_EXP]);
         if (dc_bound.m <= 0.0) dc_bound = rexp_norm(1e-17, 0);
-        rebuild_bla_table_offsets(ref_len);
-
-        /* Level 0: compose BROT_BLA_MIN_STEP = 8 consecutive single steps */
-        int32_t l0_cnt = g_bla_level_cnt[0];
-        for (int32_t idx = 0; idx < l0_cnt; ++idx) {
-            int32_t base_n = idx * BROT_BLA_MIN_STEP;
-            BlaNode acc = bla_step1(g_ref_orbit[base_n * 2], g_ref_orbit[base_n * 2 + 1]);
-            for (int32_t k = 1; k < BROT_BLA_MIN_STEP; ++k) {
-                BlaNode nxt = bla_step1(g_ref_orbit[(base_n + k) * 2], g_ref_orbit[(base_n + k) * 2 + 1]);
-                acc = bla_merge(acc, nxt, dc_bound);
-            }
-            g_bla_nodes[idx] = acc;
-        }
-        total_bla = l0_cnt;
-
-        /* Higher levels: merge adjacent pairs */
-        for (int32_t lvl = 1; lvl < g_bla_level_num; ++lvl) {
-            int32_t prev_off = g_bla_level_off[lvl - 1];
-            int32_t cur_off  = g_bla_level_off[lvl];
-            int32_t cur_cnt  = g_bla_level_cnt[lvl];
-            for (int32_t i = 0; i < cur_cnt; ++i) {
-                g_bla_nodes[cur_off + i] = bla_merge(
-                    g_bla_nodes[prev_off + i * 2],
-                    g_bla_nodes[prev_off + i * 2 + 1],
-                    dc_bound
-                );
-            }
-            total_bla += cur_cnt;
-        }
+        total_bla = build_fine_bla_for_family(family, bla_len, dc_bound);
     } else {
+        g_bla_mode = 0;
         g_bla_level_num = 0;
     }
 
@@ -1145,6 +1778,7 @@ static uint32_t observe_pixel(int32_t px,int32_t py,int independent);
 // invariant union of disks, even past the last supplied reference.
 static int julia_interior(void) {
     const int limit=(int)g_uniforms[U_MAX_ITER];
+    if(g_uniforms[U_PSCALE_EXP] < -680.0 || g_total_ref_len > BROT_REF_MAX_LEN) return 0;
     if(g_ref_len<=0 || (g_ref_len<limit && g_ref_len<BROT_REF_MAX_LEN))return 0;
     const double w=g_uniforms[U_WIDTH],h=g_uniforms[U_HEIGHT];
     const double step=ss_ldexp(g_uniforms[U_PSCALE_MANT],(int)g_uniforms[U_PSCALE_EXP]);
@@ -1168,14 +1802,33 @@ static void prepare_scene(int *interior) {
 #ifdef __wasm__
     if(lane_addr)br_private->ready=0;
 #endif
-    g_ref_len = (int32_t)g_uniforms[U_REF_LEN];
-    if (g_ref_len < 0) g_ref_len = 0;
-    int reserve=BROT_REF_MAX_LEN*(1+tangent_family((int)g_uniforms[U_FAMILY]));
-    if (g_ref_len > reserve) g_ref_len=reserve;
-    if ((int32_t)g_uniforms[U_FAMILY] == BROT_FAM_MANDELBROT && g_ref_len >= BROT_BLA_MIN_STEP &&
-        g_uniforms[U_BLA_NODES] > 0.5) {
-        rebuild_bla_table_offsets(g_ref_len);
+    int32_t u_ref = (int32_t)g_uniforms[U_REF_LEN];
+    if (u_ref < 0) u_ref = 0;
+    int32_t fam = (int32_t)g_uniforms[U_FAMILY];
+    int32_t reserve = BROT_REF_MAX_LEN * (1 + tangent_family(fam));
+    if (g_page_bla_cnt > 0) {
+        g_total_ref_len = u_ref;
+        g_ref_len = u_ref > BROT_REF_MAX_LEN ? BROT_REF_MAX_LEN : u_ref;
     } else {
+        if (u_ref > reserve) u_ref = reserve;
+        g_ref_len = u_ref;
+        g_total_ref_len = u_ref;
+    }
+    if (g_uniforms[U_BLA_NODES] > 0.5 && g_uniforms[63] == 0.0) {
+        int32_t fine_len = (g_page_bla_cnt > 0) ? 4096 : (g_ref_len > BROT_REF_MAX_LEN ? BROT_REF_MAX_LEN : g_ref_len);
+        if (fam == BROT_FAM_BURNING_SHIP || fam == BROT_FAM_TRICORN) {
+            g_bla_mode = 2;
+            rebuild_real_bla_offsets(fine_len);
+        } else if (fam == BROT_FAM_MANDELBROT || fam == BROT_FAM_JULIA ||
+                   fam == BROT_FAM_MULTIBROT || fam == BROT_FAM_NEWTON) {
+            g_bla_mode = 1;
+            rebuild_bla_table_offsets(fine_len);
+        } else {
+            g_bla_mode = 0;
+            g_bla_level_num = 0;
+        }
+    } else {
+        g_bla_mode = 0;
         g_bla_level_num = 0;
     }
     g_last_rebases = 0;
@@ -1184,7 +1837,6 @@ static void prepare_scene(int *interior) {
      * Shallow Mandelbrot locks to literal Formula H (nu0 = 4.0, span = 40.0).
      * Deep zooms (1e5..1e150+) & other escape-time families calibrate nu0/span
      * from a 5x5 probe grid so leading spiral arms & masts always sit at wgt ~ 1.0. */
-    int32_t fam = (int32_t)g_uniforms[U_FAMILY];
     double log10_z = g_uniforms[U_LOG10_ZOOM];
     int32_t W = (int32_t)g_uniforms[U_WIDTH];
     int32_t H = (int32_t)g_uniforms[U_HEIGHT];
@@ -1489,16 +2141,16 @@ static EvalResult eval_return(double a,double b,int32_t limit){
     return res;
 }
 
-/* Deep-zoom perturbation + BLA + Zhuoran rebasing (both pure f64 up to 1e115 and CExp past 1e115) */
+/* Deep-zoom perturbation + BLA + Pass H paged streaming + Zhuoran rebasing */
 static EvalResult eval_mandelbrot_perturb(
     double dx_m, double dy_m, double ps_mant, int32_t ps_exp, int32_t max_iter, int32_t use_floatexp
 ) {
     EvalResult res = {max_iter, 0, 0.0, 0.0, 0.0, 0.0, 0};
     if(g_uniforms[63] && g_ref_len>=9)return eval_return(dx_m,dy_m,max_iter);
-    int32_t ref_len = g_ref_len;
+    int32_t ref_len = g_total_ref_len > 0 ? g_total_ref_len : g_ref_len;
     if (ref_len <= 0) return res;
 
-    if (!use_floatexp) {
+    if (!use_floatexp && ref_len <= BROT_REF_MAX_LEN) {
         double pscale = ss_ldexp(ps_mant, ps_exp);
         double dcr = dx_m * pscale;
         double dci = dy_m * pscale;
@@ -1511,7 +2163,7 @@ static EvalResult eval_mandelbrot_perturb(
 
         while (n < max_iter) {
             /* Attempt aligned BLA skip whenever ref_idx is a multiple of BROT_BLA_MIN_STEP */
-            if (g_bla_level_num > 0 && (ref_idx & (BROT_BLA_MIN_STEP - 1)) == 0) {
+            if (g_bla_mode == 1 && g_bla_level_num > 0 && (ref_idx & (BROT_BLA_MIN_STEP - 1)) == 0) {
                 double d_l1 = ss_fabs(dr) + ss_fabs(di);
                 int32_t best_step = 0;
                 int32_t best_node = -1;
@@ -1606,7 +2258,7 @@ static EvalResult eval_mandelbrot_perturb(
         return res;
     }
 
-    /* Ultra-deep CExp path (log10Zoom > 115, zero underflow past 1e-300+) */
+    /* Ultra-deep CExp + Pass H Page-BLA path (zero underflow past 10^1000+) */
     CExp dc = cexp_norm(dx_m * ps_mant, dy_m * ps_mant, ps_exp);
     CExp ps_c = cexp_norm(ps_mant, 0.0, ps_exp);
     CExp d  = {0.0, 0.0, -1000000};
@@ -1617,38 +2269,22 @@ static EvalResult eval_mandelbrot_perturb(
     double c_im0 = g_ref_orbit[ref_len > 1 ? 3 : 1];
 
     while (n < max_iter) {
-        if (g_bla_level_num > 0 && (ref_idx & (BROT_BLA_MIN_STEP - 1)) == 0) {
-            RExp d_l1 = cexp_l1(d);
-            int32_t best_step = 0;
-            int32_t best_node = -1;
-            for (int32_t lvl = g_bla_level_num - 1; lvl >= 0; --lvl) {
-                int32_t step = BROT_BLA_MIN_STEP << lvl;
-                if ((ref_idx & (step - 1)) != 0) continue;
-                if (ref_idx + step >= ref_len || n + step >= max_iter) continue;
-                int32_t ni = g_bla_level_off[lvl] + (ref_idx >> (3 + lvl));
-                const BlaNode *bn = &g_bla_nodes[ni];
-                if (bn->rad_m <= 0.0) continue;
-                RExp rad = {bn->rad_m, bn->er};
-                if (rexp_lt(d_l1, rad)) {
-                    best_step = step;
-                    best_node = ni;
-                    break;
-                }
-            }
-            if (best_step > 0) {
-                const BlaNode *bn = &g_bla_nodes[best_node];
-                CExp A = {bn->ar, bn->ai, bn->ea};
-                CExp B = {bn->br, bn->bi, bn->eb};
-                d = cexp_add(cexp_mul(A, d), cexp_mul(B, dc));
-                w = cexp_add(cexp_mul(A, w), cexp_mul(B, ps_c));
-                ref_idx += best_step;
-                n += best_step;
-                continue;
-            }
+        int32_t max_step = ref_len - 1 - ref_idx;
+        if (max_iter - 1 - n < max_step) max_step = max_iter - 1 - n;
+        const BlaNode *bn = 0;
+        int32_t best_step = holo_bla_lookup(ref_idx, max_step, cexp_l1(d), &bn);
+        if (best_step > 0) {
+            CExp A = {bn->ar, bn->ai, bn->ea};
+            CExp B = {bn->br, bn->bi, bn->eb};
+            d = cexp_add(cexp_mul(A, d), cexp_mul(B, dc));
+            w = cexp_add(cexp_mul(A, w), cexp_mul(B, ps_c));
+            ref_idx += best_step;
+            n += best_step;
+            continue;
         }
 
-        double Zr = g_ref_orbit[ref_idx * 2];
-        double Zi = g_ref_orbit[ref_idx * 2 + 1];
+        double Zr = 0.0, Zi = 0.0;
+        if (!ref_orbit_at(ref_idx, &Zr, &Zi)) return res;
         double dr_d = cexp_to_double_re(d);
         double di_d = cexp_to_double_im(d);
         double zr = Zr + dr_d;
@@ -1657,9 +2293,10 @@ static EvalResult eval_mandelbrot_perturb(
         if (z2 > 4.0) {
             res.iter = n;
             res.escaped = 1;
-            double wr = cexp_to_double_re(w);
-            double wi = cexp_to_double_im(w);
-            double ps_d = cexp_to_double_re(ps_c);
+            int32_t w_sh = (w.e > 500 || w.e < -500) ? w.e : 0;
+            double wr = ss_ldexp(w.r, w.e - w_sh);
+            double wi = ss_ldexp(w.i, w.e - w_sh);
+            double ps_d = (ps_exp - w_sh > -900) ? ss_ldexp(ps_mant, ps_exp - w_sh) : 0.0;
             int32_t extra = 0;
             while (extra < 64 && (zr * zr + zi * zi) < 1e12) {
                 double nwr = 2.0 * (zr * wr - zi * wi) + ps_d;
@@ -1675,7 +2312,7 @@ static EvalResult eval_mandelbrot_perturb(
             double log_r = 0.5 * ss_log(ss_max(r2, 1.0000001));
             res.smooth = (double)(n + extra) + 1.0 - ss_log2(ss_max(1e-6, log_r));
             double wmag = ss_sqrt(wr * wr + wi * wi);
-            res.d_px = (wmag > 1e-300) ? (r * log_r / wmag) : 1000.0;
+            res.d_px = (wmag > 1e-300) ? ss_min(1e9, ss_ldexp(r * log_r / wmag, -w_sh)) : 1000.0;
             double ur = zr * wr + zi * wi;
             double ui = zi * wr - zr * wi;
             double um = ss_sqrt(ur * ur + ui * ui);
@@ -1716,6 +2353,15 @@ static inline double diffabs(double X, double x) {
     }
 }
 
+/* Smooth quadrant-fold derivative for Burning Ship shading Jacobian ONLY.
+ * Exact escape dynamics continue to use exact |x|, |y|; smoothing the shading
+ * Jacobian eliminates the sharp upper-viewport quadrant-fold seam. */
+static inline void ship_fold_deriv(double x, double y, double *sx, double *sy) {
+    double eps = ss_max(1e-30, 0.0144 * (x * x + y * y));
+    *sx = x / ss_sqrt(x * x + eps);
+    *sy = y / ss_sqrt(y * y + eps);
+}
+
 static EvalResult eval_burning_ship_double(double cr, double ci, double pixel_scale, int32_t max_iter) {
     EvalResult res = {max_iter, 0, 0.0, 0.0, 0.0, 0.0, 0};
     double x = 0.0, y = 0.0;
@@ -1730,8 +2376,8 @@ static EvalResult eval_burning_ship_double(double cr, double ci, double pixel_sc
             res.escaped = 1;
             int32_t extra = 0;
             while (extra < 64 && (x * x + y * y) < 1e12) {
-                double sx = x >= 0.0 ? 1.0 : -1.0;
-                double sy = y >= 0.0 ? 1.0 : -1.0;
+                double sx, sy;
+                ship_fold_deriv(x, y, &sx, &sy);
                 double ax = ss_fabs(x), ay = ss_fabs(y);
                 double njxx = 2.0 * x * jxx - 2.0 * y * jyx + pixel_scale;
                 double njxy = 2.0 * x * jxy - 2.0 * y * jyy;
@@ -1758,8 +2404,8 @@ static EvalResult eval_burning_ship_double(double cr, double ci, double pixel_sc
             if (gm > 1e-300) { res.nx = gx / gm; res.ny = gy / gm; }
             return res;
         }
-        double sx = x >= 0.0 ? 1.0 : -1.0;
-        double sy = y >= 0.0 ? 1.0 : -1.0;
+        double sx, sy;
+        ship_fold_deriv(x, y, &sx, &sy);
         double ax = ss_fabs(x), ay = ss_fabs(y);
         double njxx = 2.0 * x * jxx - 2.0 * y * jyx + pixel_scale;
         double njxy = 2.0 * x * jxy - 2.0 * y * jyy;
@@ -1789,10 +2435,111 @@ static Pair ship_fold(Pair r,Pair d){
     if(r.hi+d.hi>=0.)return d;
     return p_add((Pair){-2.*r.hi,-2.*r.lo},(Pair){-d.hi,-d.lo});
 }
-static EvalResult eval_burning_ship_perturb(double dx_m, double dy_m, double ps_mant, int32_t ps_exp, int32_t max_iter) {
+static EvalResult eval_burning_ship_perturb(double dx_m, double dy_m, double ps_mant, int32_t ps_exp, int32_t max_iter, int32_t use_floatexp) {
     EvalResult res = {max_iter, 0, 0.0, 0.0, 0.0, 0.0, 0};
-    int32_t ref_len = g_ref_len;
+    int32_t ref_len = g_total_ref_len > 0 ? g_total_ref_len : g_ref_len;
     if (ref_len <= 0) return res;
+
+    const int fixed=g_uniforms[63]==-1.;
+    if (!fixed && (use_floatexp || ref_len > BROT_REF_MAX_LEN || g_bla_mode == 2)) {
+        CExp dc = cexp_norm(dx_m * ps_mant, dy_m * ps_mant, ps_exp);
+        CExp ps_x = cexp_norm(ps_mant, 0.0, ps_exp);
+        CExp ps_y = cexp_norm(0.0, ps_mant, ps_exp);
+        CExp d  = {0.0, 0.0, -1000000};
+        CExp j0 = {0.0, 0.0, -1000000}; /* (jxx, jyx) */
+        CExp j1 = {0.0, 0.0, -1000000}; /* (jxy, jyy) */
+        int32_t ref_idx = 0;
+        int32_t n = 0;
+        double c_re0 = g_ref_orbit[ref_len > 1 ? 2 : 0];
+        double c_im0 = g_ref_orbit[ref_len > 1 ? 3 : 1];
+
+        while (n < max_iter) {
+            int32_t max_step = ref_len - 1 - ref_idx;
+            if (max_iter - 1 - n < max_step) max_step = max_iter - 1 - n;
+            const RealBlaNode *bn = 0;
+            int32_t best_step = real_bla_lookup(ref_idx, max_step, cexp_l1(d), &bn);
+            if (best_step > 0) {
+                d  = cexp_add(rmat_mul_cexp(bn->a00, bn->a01, bn->a10, bn->a11, bn->ea, d),
+                              rmat_mul_cexp(bn->b00, bn->b01, bn->b10, bn->b11, bn->eb, dc));
+                j0 = cexp_add(rmat_mul_cexp(bn->a00, bn->a01, bn->a10, bn->a11, bn->ea, j0),
+                              rmat_mul_cexp(bn->b00, bn->b01, bn->b10, bn->b11, bn->eb, ps_x));
+                j1 = cexp_add(rmat_mul_cexp(bn->a00, bn->a01, bn->a10, bn->a11, bn->ea, j1),
+                              rmat_mul_cexp(bn->b00, bn->b01, bn->b10, bn->b11, bn->eb, ps_y));
+                ref_idx += best_step;
+                n += best_step;
+                continue;
+            }
+            double X = 0.0, Y = 0.0;
+            if (!ref_orbit_at(ref_idx, &X, &Y)) return res;
+            double dr_d = cexp_to_double_re(d);
+            double di_d = cexp_to_double_im(d);
+            double x = X + dr_d;
+            double y = Y + di_d;
+            double z2 = x * x + y * y;
+            if (z2 > 4.0) {
+                res.iter = n;
+                res.escaped = 1;
+                int32_t j_sh = j0.e > j1.e ? j0.e : j1.e;
+                if (j_sh <= 500 && j_sh >= -500) j_sh = 0;
+                double jxx = ss_ldexp(j0.r, j0.e - j_sh), jyx = ss_ldexp(j0.i, j0.e - j_sh);
+                double jxy = ss_ldexp(j1.r, j1.e - j_sh), jyy = ss_ldexp(j1.i, j1.e - j_sh);
+                double ps_d = (ps_exp - j_sh > -900) ? ss_ldexp(ps_mant, ps_exp - j_sh) : 0.0;
+                double dcr_d = cexp_to_double_re(dc), dci_d = cexp_to_double_im(dc);
+                int32_t extra = 0;
+                while (extra < 64 && (x * x + y * y) < 1e12) {
+                    double sx = x >= 0.0 ? 1.0 : -1.0;
+                    double sy = y >= 0.0 ? 1.0 : -1.0;
+                    double ax = ss_fabs(x), ay = ss_fabs(y);
+                    double njxx = 2.0 * x * jxx - 2.0 * y * jyx + ps_d;
+                    double njxy = 2.0 * x * jxy - 2.0 * y * jyy;
+                    double njyx = 2.0 * sx * ay * jxx + 2.0 * ax * sy * jyx;
+                    double njyy = 2.0 * sx * ay * jxy + 2.0 * ax * sy * jyy + ps_d;
+                    jxx = njxx; jxy = njxy; jyx = njyx; jyy = njyy;
+                    double nx = x * x - y * y + c_re0 + dcr_d;
+                    double ny = 2.0 * ax * ay + c_im0 + dci_d;
+                    x = nx; y = ny;
+                    extra++;
+                }
+                double r2 = x * x + y * y;
+                double r = ss_sqrt(r2);
+                double log_r = 0.5 * ss_log(ss_max(r2, 1.0000001));
+                res.smooth = (double)(n + extra) + 1.0 - ss_log2(ss_max(1e-6, log_r));
+                double gx = jxx * x + jyx * y;
+                double gy = jxy * x + jyy * y;
+                double gm = ss_sqrt(gx * gx + gy * gy);
+                double grad_r = gm / ss_max(r, 1e-30);
+                double jn = ss_sqrt(0.5 * (jxx * jxx + jxy * jxy + jyx * jyx + jyy * jyy));
+                double denom = ss_max(grad_r, jn * 0.45);
+                res.d_px = (denom > 1e-300) ? ss_min(1e9, ss_ldexp(r * log_r / denom, -j_sh)) : 1000.0;
+                if (gm > 1e-300) { res.nx = gx / gm; res.ny = gy / gm; }
+                return res;
+            }
+            if ((d.e > -100 && z2 < dr_d * dr_d + di_d * di_d) || ref_idx + 1 >= ref_len) {
+                d = cexp_from_double(x, y);
+                ref_idx = 0;
+                X = g_ref_orbit[0];
+                Y = g_ref_orbit[1];
+                res.rebases++;
+            }
+            double sx, sy;
+            ship_fold_deriv(x, y, &sx, &sy);
+            double ax = ss_fabs(x), ay = ss_fabs(y);
+            double m00 = 2.0 * x, m01 = -2.0 * y;
+            double m10 = 2.0 * sx * ay, m11 = 2.0 * ax * sy;
+            j0 = cexp_add(rmat_mul_cexp(m00, m01, m10, m11, 0, j0), ps_x);
+            j1 = cexp_add(rmat_mul_cexp(m00, m01, m10, m11, 0, j1), ps_y);
+
+            double aX = ss_fabs(X), aY = ss_fabs(Y);
+            double uxm, uym; int32_t uxe, uye;
+            diffabs_se(X, d.r, d.e, &uxm, &uxe);
+            diffabs_se(Y, d.i, d.e, &uym, &uye);
+            CExp U = cexp_from_se(uxm, uxe, uym, uye);
+            d = cexp_add(cexp_add(cexp_mul_d(U, 2.0 * aX, 2.0 * aY), cexp_mul(U, U)), dc);
+            ref_idx++;
+            n++;
+        }
+        return res;
+    }
 
     double pscale = ss_ldexp(ps_mant, ps_exp);
     double dcr = dx_m * pscale;
@@ -1803,7 +2550,6 @@ static EvalResult eval_burning_ship_perturb(double dx_m, double dy_m, double ps_
     double c_re0 = g_ref_orbit[ref_len > 1 ? 2 : 0];
     double c_im0 = g_ref_orbit[ref_len > 1 ? 3 : 1];
 
-    const int fixed=g_uniforms[63]==-1.;
     Pair dx,dy;
     if(fixed){
         const double *u=g_uniforms;
@@ -1828,8 +2574,9 @@ static EvalResult eval_burning_ship_perturb(double dx_m, double dy_m, double ps_
             res.escaped = 1;
             int32_t extra = 0;
             while (extra < 64 && (x * x + y * y) < 1e12) {
-                double sx = x >= 0.0 ? 1.0 : -1.0;
-                double sy = y >= 0.0 ? 1.0 : -1.0;
+                double sx, sy;
+                if (fixed) { sx = x >= 0.0 ? 1.0 : -1.0; sy = y >= 0.0 ? 1.0 : -1.0; }
+                else ship_fold_deriv(x, y, &sx, &sy);
                 double ax = ss_fabs(x), ay = ss_fabs(y);
                 double njxx = 2.0 * x * jxx - 2.0 * y * jyx + pscale;
                 double njxy = 2.0 * x * jxy - 2.0 * y * jyy;
@@ -1864,8 +2611,9 @@ static EvalResult eval_burning_ship_perturb(double dx_m, double dy_m, double ps_
             res.rebases++;
         }
 
-        double sx = x >= 0.0 ? 1.0 : -1.0;
-        double sy = y >= 0.0 ? 1.0 : -1.0;
+        double sx, sy;
+        if (fixed) { sx = x >= 0.0 ? 1.0 : -1.0; sy = y >= 0.0 ? 1.0 : -1.0; }
+        else ship_fold_deriv(x, y, &sx, &sy);
         double ax = ss_fabs(x), ay = ss_fabs(y);
         double njxx = 2.0 * x * jxx - 2.0 * y * jyx + pscale;
         double njxy = 2.0 * x * jxy - 2.0 * y * jyy;
@@ -1901,13 +2649,110 @@ static EvalResult eval_burning_ship_perturb(double dx_m, double dy_m, double ps_
  * Julia, Tricorn, Multibrot (d=3,4), and Newton/Nova on P^1
  * ========================================================================= */
 
-static EvalResult eval_julia(double zr, double zi, double cr, double ci, double pixel_scale, int32_t max_iter,
-        double dx,double dy,int perturb) {
+static EvalResult eval_julia(double zr, double zi, double cr, double ci, double ps_mant, int32_t ps_exp, int32_t max_iter,
+        double dx,double dy,int perturb,int use_floatexp) {
+    int32_t ref_len = g_total_ref_len > 0 ? g_total_ref_len : g_ref_len;
+    EvalResult res = {max_iter, 0, 0.0, 0.0, 0.0, 0.0, 0};
+    if (perturb && ref_len > 0 && (use_floatexp || ref_len > BROT_REF_MAX_LEN || g_bla_mode == 1)) {
+        CExp d = cexp_norm(dx * ps_mant, dy * ps_mant, ps_exp);
+        CExp w = cexp_norm(ps_mant, 0.0, ps_exp);
+        int32_t ref_idx = 0, n = 0, relative = 1;
+        while (n < max_iter) {
+            if (relative) {
+                int32_t max_step = ref_len - 1 - ref_idx;
+                if (max_iter - 1 - n < max_step) max_step = max_iter - 1 - n;
+                const BlaNode *bn = 0;
+                int32_t best_step = holo_bla_lookup(ref_idx, max_step, cexp_l1(d), &bn);
+                if (best_step > 0) {
+                    CExp A = {bn->ar, bn->ai, bn->ea};
+                    d = cexp_mul(A, d);
+                    w = cexp_mul(A, w);
+                    ref_idx += best_step;
+                    n += best_step;
+                    continue;
+                }
+                double Zr = 0.0, Zi = 0.0;
+                if (!ref_orbit_at(ref_idx, &Zr, &Zi)) return res;
+                double dr_d = cexp_to_double_re(d), di_d = cexp_to_double_im(d);
+                zr = Zr + dr_d; zi = Zi + di_d;
+                double zr2 = zr * zr, zi2 = zi * zi;
+                int outside = zr2 + zi2 > 4.0;
+                if (!outside && zr2 + zi2 == 4.0) {
+                    outside = (Zr * Zr + Zi * Zi - 4.0) + 2.0 * (Zr * dr_d + Zi * di_d) + dr_d * dr_d + di_d * di_d > 0.0;
+                }
+                if (outside) {
+                    res.iter = n; res.escaped = 1;
+                    int32_t w_sh = (w.e > 500 || w.e < -500) ? w.e : 0;
+                    double wr = ss_ldexp(w.r, w.e - w_sh), wi = ss_ldexp(w.i, w.e - w_sh);
+                    int32_t extra = 0;
+                    while (extra < 64 && (zr * zr + zi * zi) < 1e12) {
+                        double nwr = 2.0 * (zr * wr - zi * wi);
+                        double nwi = 2.0 * (zr * wi + zi * wr);
+                        wr = nwr; wi = nwi;
+                        double nzi = 2.0 * zr * zi + ci;
+                        double nzr = zr * zr - zi * zi + cr;
+                        zr = nzr; zi = nzi;
+                        extra++;
+                    }
+                    double r2 = zr * zr + zi * zi, r = ss_sqrt(r2);
+                    double log_r = 0.5 * ss_log(ss_max(r2, 1.0000001));
+                    res.smooth = (double)(n + extra) + 1.0 - ss_log2(ss_max(1e-6, log_r));
+                    double wmag = ss_sqrt(wr * wr + wi * wi);
+                    res.d_px = (wmag > 1e-300) ? ss_min(1e9, ss_ldexp(r * log_r / wmag, -w_sh)) : 1000.0;
+                    double ur = zr * wr + zi * wi, ui = zi * wr - zr * wi;
+                    double um = ss_sqrt(ur * ur + ui * ui);
+                    if (um > 1e-300) { res.nx = ur / um; res.ny = ui / um; }
+                    return res;
+                }
+                w = cexp_mul_d(w, 2.0 * zr, 2.0 * zi);
+                if (ref_idx + 1 < ref_len && (d.e <= -100 || zr2 + zi2 >= dr_d * dr_d + di_d * di_d)) {
+                    d = cexp_add(cexp_mul_d(d, 2.0 * Zr, 2.0 * Zi), cexp_mul(d, d));
+                    ref_idx++; n++; continue;
+                }
+                relative = 0;
+                double nzr = zr2 - zi2 + cr;
+                zi = 2.0 * zr * zi + ci;
+                zr = nzr;
+                n++;
+                continue;
+            }
+            double zr2 = zr * zr, zi2 = zi * zi;
+            if (zr2 + zi2 > 4.0) {
+                res.iter = n; res.escaped = 1;
+                int32_t w_sh = (w.e > 500 || w.e < -500) ? w.e : 0;
+                double wr = ss_ldexp(w.r, w.e - w_sh), wi = ss_ldexp(w.i, w.e - w_sh);
+                int32_t extra = 0;
+                while (extra < 64 && (zr * zr + zi * zi) < 1e12) {
+                    double nwr = 2.0 * (zr * wr - zi * wi);
+                    double nwi = 2.0 * (zr * wi + zi * wr);
+                    wr = nwr; wi = nwi;
+                    double nzi = 2.0 * zr * zi + ci;
+                    double nzr = zr * zr - zi * zi + cr;
+                    zr = nzr; zi = nzi;
+                    extra++;
+                }
+                double r2 = zr * zr + zi * zi, r = ss_sqrt(r2);
+                double log_r = 0.5 * ss_log(ss_max(r2, 1.0000001));
+                res.smooth = (double)(n + extra) + 1.0 - ss_log2(ss_max(1e-6, log_r));
+                double wmag = ss_sqrt(wr * wr + wi * wi);
+                res.d_px = (wmag > 1e-300) ? ss_min(1e9, ss_ldexp(r * log_r / wmag, -w_sh)) : 1000.0;
+                double ur = zr * wr + zi * wi, ui = zi * wr - zr * wi;
+                double um = ss_sqrt(ur * ur + ui * ui);
+                if (um > 1e-300) { res.nx = ur / um; res.ny = ui / um; }
+                return res;
+            }
+            w = cexp_mul_d(w, 2.0 * zr, 2.0 * zi);
+            zi = 2.0 * zr * zi + ci;
+            zr = zr2 - zi2 + cr;
+            n++;
+        }
+        return res;
+    }
+    double pixel_scale = ss_ldexp(ps_mant, ps_exp);
     // Preserve d0 separately even if centre+d0 would round to the centre.
     double dr=dx*pixel_scale,di=dy*pixel_scale;
     int relative=perturb && g_ref_len>0;
     if(relative){zr=g_ref_orbit[0]+dr;zi=g_ref_orbit[1]+di;}
-    EvalResult res = {max_iter, 0, 0.0, 0.0, 0.0, 0.0, 0};
     double wr = pixel_scale, wi = 0.0; /* dz_0 = 1 -> w_0 = pixel_scale */
 
     for (int32_t n = 0; n < max_iter; ++n) {
@@ -2108,10 +2953,118 @@ static EvalResult eval_multibrot(double cr, double ci, double pixel_scale, int32
     return res;
 }
 
-static EvalResult power_orbit(double px,double py,double unit,int degree,int limit){
+static EvalResult power_orbit(double px,double py,double ps_mant,int32_t ps_exp,int degree,int limit,int use_floatexp){
     EvalResult e={limit,0,0.,0.,0.,0.,0};
+    int32_t ref_len = g_total_ref_len > 0 ? g_total_ref_len : g_ref_len;
+    if (ref_len <= 0) return e;
+    int conjugate = (degree == 2);
+    if (use_floatexp || ref_len > BROT_REF_MAX_LEN || g_bla_mode > 0) {
+        CExp dc = cexp_norm(px * ps_mant, py * ps_mant, ps_exp);
+        CExp ps_x = cexp_norm(ps_mant, 0.0, ps_exp);
+        CExp ps_y = cexp_norm(0.0, ps_mant, ps_exp);
+        CExp d  = {0.0, 0.0, -1000000};
+        CExp j0 = {0.0, 0.0, -1000000};
+        CExp j1 = {0.0, 0.0, -1000000};
+        int32_t j = 0, i = 0;
+        while (i < limit) {
+            int32_t max_step = ref_len - 1 - j;
+            if (limit - 1 - i < max_step) max_step = limit - 1 - i;
+            if (conjugate) {
+                const RealBlaNode *bn = 0;
+                int32_t best_step = real_bla_lookup(j, max_step, cexp_l1(d), &bn);
+                if (best_step > 0) {
+                    d  = cexp_add(rmat_mul_cexp(bn->a00, bn->a01, bn->a10, bn->a11, bn->ea, d),
+                                  rmat_mul_cexp(bn->b00, bn->b01, bn->b10, bn->b11, bn->eb, dc));
+                    j0 = cexp_add(rmat_mul_cexp(bn->a00, bn->a01, bn->a10, bn->a11, bn->ea, j0),
+                                  rmat_mul_cexp(bn->b00, bn->b01, bn->b10, bn->b11, bn->eb, ps_x));
+                    j1 = cexp_add(rmat_mul_cexp(bn->a00, bn->a01, bn->a10, bn->a11, bn->ea, j1),
+                                  rmat_mul_cexp(bn->b00, bn->b01, bn->b10, bn->b11, bn->eb, ps_y));
+                    j += best_step; i += best_step; continue;
+                }
+            } else {
+                const BlaNode *bn = 0;
+                int32_t best_step = holo_bla_lookup(j, max_step, cexp_l1(d), &bn);
+                if (best_step > 0) {
+                    CExp A = {bn->ar, bn->ai, bn->ea};
+                    CExp B = {bn->br, bn->bi, bn->eb};
+                    d  = cexp_add(cexp_mul(A, d), cexp_mul(B, dc));
+                    j0 = cexp_add(cexp_mul(A, j0), cexp_mul(B, ps_x));
+                    j += best_step; i += best_step; continue;
+                }
+            }
+            double r = 0.0, s = 0.0;
+            if (!ref_orbit_at(j, &r, &s)) return e;
+            double dr_d = cexp_to_double_re(d), di_d = cexp_to_double_im(d);
+            double x = r + dr_d, y = s + di_d, rr = x * x + y * y;
+            if (rr > 4.0) {
+                double l = 0.5 * ss_log(rr);
+                e.smooth = (double)i + 1.0 - ss_log(ss_max(1e-6, l)) / ss_log((double)degree);
+                e.escaped = 1; e.iter = i;
+                if (conjugate) {
+                    int32_t sh = j0.e > j1.e ? j0.e : j1.e;
+                    if (sh <= 500 && sh >= -500) sh = 0;
+                    double xx = ss_ldexp(j0.r, j0.e - sh), xy = ss_ldexp(j0.i, j0.e - sh);
+                    double yx = ss_ldexp(j1.r, j1.e - sh), yy = ss_ldexp(j1.i, j1.e - sh);
+                    double a = x * xx + y * xy, b = x * yx + y * yy;
+                    double norm = ss_max(ss_fabs(a), ss_fabs(b));
+                    if (norm > 0.0) {
+                        a /= norm; b /= norm;
+                        double m = ss_sqrt(a * a + b * b);
+                        e.nx = a / m; e.ny = b / m;
+                        e.d_px = ss_min(1e9, ss_ldexp(l * rr / (norm * m), -sh));
+                    } else e.d_px = 1000.0;
+                } else {
+                    int32_t sh = (j0.e > 500 || j0.e < -500) ? j0.e : 0;
+                    double wr = ss_ldexp(j0.r, j0.e - sh), wi = ss_ldexp(j0.i, j0.e - sh);
+                    double wmag = ss_sqrt(wr * wr + wi * wi);
+                    double rmag = ss_sqrt(rr);
+                    e.d_px = (wmag > 1e-300) ? ss_min(1e9, ss_ldexp(rmag * l / wmag, -sh)) : 1000.0;
+                    double ur = x * wr + y * wi, ui = y * wr - x * wi;
+                    double um = ss_sqrt(ur * ur + ui * ui);
+                    if (um > 1e-300) { e.nx = ur / um; e.ny = ui / um; }
+                }
+                return e;
+            }
+            if ((d.e > -100 && rr < dr_d * dr_d + di_d * di_d) || j + 1 >= ref_len) {
+                j = 0; r = s = 0.0; d = cexp_from_double(x, y); e.rebases++;
+            }
+            if (conjugate) {
+                s = -s; d.i = -d.i; y = -y; j0.i = -j0.i; j1.i = -j1.i;
+                j0 = cexp_add(cexp_mul_d(j0, 2.0 * x, 2.0 * y), ps_x);
+                j1 = cexp_add(cexp_mul_d(j1, 2.0 * x, 2.0 * y), ps_y);
+                d = cexp_add(cexp_add(cexp_mul_d(d, 2.0 * r, 2.0 * s), cexp_mul(d, d)), dc);
+            } else if (degree == 4) {
+                double z2r = x * x - y * y, z2i = 2.0 * x * y;
+                double z3r = z2r * x - z2i * y, z3i = z2r * y + z2i * x;
+                j0 = cexp_add(cexp_mul_d(j0, 4.0 * z3r, 4.0 * z3i), ps_x);
+                double R2r = r * r - s * s, R2i = 2.0 * r * s;
+                double R3r = R2r * r - R2i * s, R3i = R2r * s + R2i * r;
+                CExp d2 = cexp_mul(d, d);
+                CExp d3 = cexp_mul(d2, d);
+                CExp d4 = cexp_mul(d2, d2);
+                CExp t1 = cexp_mul_d(d, 4.0 * R3r, 4.0 * R3i);
+                CExp t2 = cexp_mul_d(d2, 6.0 * R2r, 6.0 * R2i);
+                CExp t3 = cexp_mul_d(d3, 4.0 * r, 4.0 * s);
+                d = cexp_add(cexp_add(cexp_add(cexp_add(t1, t2), t3), d4), dc);
+            } else {
+                double z2r = x * x - y * y, z2i = 2.0 * x * y;
+                j0 = cexp_add(cexp_mul_d(j0, 3.0 * z2r, 3.0 * z2i), ps_x);
+                double R2r = r * r - s * s, R2i = 2.0 * r * s;
+                CExp d2 = cexp_mul(d, d);
+                CExp d3 = cexp_mul(d2, d);
+                CExp t1 = cexp_mul_d(d, 3.0 * R2r, 3.0 * R2i);
+                CExp t2 = cexp_mul_d(d2, 3.0 * r, 3.0 * s);
+                d = cexp_add(cexp_add(cexp_add(t1, t2), d3), dc);
+            }
+            if (ref_len > 1) j++;
+            else d = cexp_add(d, cexp_from_double(g_uniforms[U_CENTER_RE], g_uniforms[U_CENTER_IM]));
+            i++;
+        }
+        return e;
+    }
+    double unit = ss_ldexp(ps_mant, ps_exp);
     double dr=0.,di=0.,xx=0.,xy=0.,yx=0.,yy=0.;
-    int j=0,conjugate=degree==2;
+    int j=0;
     for(int i=0;i<limit;i++){
         double r=g_ref_orbit[2*j],s=g_ref_orbit[2*j+1];
         double x=r+dr,y=s+di,rr=x*x+y*y;
@@ -2156,6 +3109,10 @@ BROT_EXPORT int br_rational(int count){
     for(int i=0;i<count;i++)br_offer_orbit(i,g_ref_orbit[2*i],g_ref_orbit[2*i+1]);
     g_uniforms[U_BLA_NODES]=g_uniforms[U_BLA_LEVELS]=0.;
     g_ref_len=count;
+    g_total_ref_len=count;
+    g_dyn_page_idx=g_tail_page_idx=g_missed_page=-1;
+    g_page_bla_cnt=0;
+    g_bla_mode=0;
     return count;
 }
 #endif
@@ -2279,15 +3236,19 @@ static BasinSample basin_orbit(double px, double py, double x0, double y0, int32
     const double lam = five ? 0.22314355131420976 : 0.4054651081081644; /* log(d/(d-1)) */
     const double far_r = five ? 2048. : 262144.;       /* beyond: N(z) = z (d-1)/d to rounding */
     const double kick_r = five ? 0.0625 : 0.0009765625; /* inside: one step in logarithms */
-    const double step = ss_ldexp(g_uniforms[U_PSCALE_MANT], (int32_t)g_uniforms[U_PSCALE_EXP]);
-    int32_t last = (g_uniforms[U_USE_PERTURB] != 0. && g_ref_len > 0) ? g_ref_len - 1 : -1;
-    const double dx = px * step, dy = py * step;
-    double dr = nova ? 0. : dx, di = nova ? 0. : dy; /* difference from the reference */
+    const double ps_mant = g_uniforms[U_PSCALE_MANT];
+    const int32_t ps_exp = (int32_t)g_uniforms[U_PSCALE_EXP];
+    const double step = ss_ldexp(ps_mant, ps_exp);
+    const int32_t ref_len = g_total_ref_len > 0 ? g_total_ref_len : g_ref_len;
+    int32_t last = (g_uniforms[U_USE_PERTURB] != 0. && ref_len > 0) ? ref_len - 1 : -1;
+    CExp dc = cexp_norm(px * ps_mant, py * ps_mant, ps_exp);
+    CExp ps_c = cexp_norm(ps_mant, 0.0, ps_exp);
+    CExp d = nova ? (CExp){0.0, 0.0, -1000000} : dc;
     double zr = nova ? 1. : x0, zi = nova ? 0. : y0;
     const double cr = nova ? x0 : 0., ci = nova ? y0 : 0.;
     /* derivative of this address in device pixels: (wr + i wi) 2^we */
-    double wr = nova?0.:g_uniforms[U_PSCALE_MANT], wi = 0.;
-    int32_t we = (int32_t)g_uniforms[U_PSCALE_EXP];
+    double wr = nova ? 0. : ps_mant, wi = 0.;
+    int32_t we = ps_exp;
     double skip = 0., start = 0.;
     int32_t sector = -1;
     /* brent's checkpoint on the critical orbit of nova */
@@ -2298,39 +3259,69 @@ static BasinSample basin_orbit(double px, double py, double x0, double y0, int32
     out.angle = 2.1707963267948966; /* cos(angle - .6) = 0: the lamp of the set */
 
     for (i = 0; i < limit; i++) {
+        if (i <= last && g_bla_mode == 1) {
+            int32_t max_step = last - i;
+            if (limit - 1 - i < max_step) max_step = limit - 1 - i;
+            const BlaNode *bn = 0;
+            int32_t best_step = holo_bla_lookup(i, max_step, cexp_l1(d), &bn);
+            if (best_step > 0) {
+                CExp A = {bn->ar, bn->ai, bn->ea};
+                if (nova) {
+                    CExp B = {bn->br, bn->bi, bn->eb};
+                    d = cexp_add(cexp_mul(A, d), cexp_mul(B, dc));
+                    CExp wc = cexp_add(cexp_mul(A, cexp_norm(wr, wi, we)), cexp_mul(B, ps_c));
+                    wr = wc.r; wi = wc.i; we = wc.e;
+                } else {
+                    d = cexp_mul(A, d);
+                    CExp wc = cexp_mul(A, cexp_norm(wr, wi, we));
+                    wr = wc.r; wi = wc.i; we = wc.e;
+                }
+                basin_norm(&wr, &wi, &we);
+                i += best_step - 1;
+                continue;
+            }
+        }
         const int on_ref = i <= last;
         int riding = 0;
         double ar = 0., ai = 0.;
+        double dr_d = 0., di_d = 0.;
         if (on_ref) {
-            ar = g_ref_orbit[2 * i];
-            ai = g_ref_orbit[2 * i + 1];
-            zr = ar + dr;
-            zi = ai + di;
+            if (!ref_orbit_at(i, &ar, &ai)) return out;
+            dr_d = cexp_to_double_re(d);
+            di_d = cexp_to_double_im(d);
+            zr = ar + dr_d;
+            zi = ai + di_d;
             /* Continue in the shared orbit while both denominators are resolved. */
             const double a2r = ar * ar - ai * ai, a2i = 2. * ar * ai;
             const double z2r = zr * zr - zi * zi, z2i = 2. * zr * zi;
-            riding = i < last && ss_fabs(dr) + ss_fabs(di) <= .001 &&
+            const int d_small = (d.e < -10) || (ss_fabs(dr_d) + ss_fabs(di_d) <= .001);
+            riding = i < last && d_small &&
                      a2r * a2r + a2i * a2i >= 1.e-32 && z2r * z2r + z2i * z2i >= 1.e-32;
             if (!riding) last = -1;
         }
-        const double mm = ss_max(ss_fabs(zr), ss_fabs(zi));
+        double zm_r = zr, zm_i = zi;
+        int32_t ze = 0;
+        if (!nova && on_ref && ar == 0. && ai == 0.) {
+            zm_r = d.r; zm_i = d.i; ze = d.e;
+        }
+        const double mm = ss_max(ss_fabs(zm_r), ss_fabs(zm_i));
         if (mm == 0.) break; /* the pole itself */
         {
-            const int32_t s = basin_sector(zr, zi, five);
+            const int32_t s = basin_sector(zm_r, zm_i, five);
             if (s != sector) { sector = s; start = (double)i + skip; }
         }
         /* an address keeps its identity in z only when its difference is not
          * far below the reference. otherwise it stays on the shared step. */
-        const int loose = !riding || (ss_fabs(dr) + ss_fabs(di)) * 0x1p24 >= ss_fabs(ar) + ss_fabs(ai);
+        const int loose = !riding || (d.e >= -24 && (ss_fabs(dr_d) + ss_fabs(di_d)) * 0x1p24 >= ss_fabs(ar) + ss_fabs(ai));
 
-        if (!nova && loose && mm < kick_r) {
+        if (!nova && loose && (ze < -20 || ss_ldexp(mm, ze) < kick_r)) {
             /* N(z) = z^(1-d) (1 + (d-1) z^d)/d, and the return from infinity
              * z ((d-1)/d)^jump, in logarithms. no power of z is formed. */
-            double ux = zr / mm, uy = zi / mm;
+            double ux = zm_r / mm, uy = zm_i / mm;
             const double ul = ss_sqrt(ux * ux + uy * uy);
             ux /= ul;
             uy /= ul;
-            const double L = ss_log(mm) + ss_log(ul); /* log|z| */
+            const double L = ss_log(mm) + ss_log(ul) + (double)ze * 0.6931471805599453; /* log|z| */
             double pr = 0., pi = 0.;
             basin_pow(ux, uy, five, &pr, &pi); /* u^(d-1) */
             const double er = pr * ux - pi * uy, ei = pr * uy + pi * ux; /* u^d */
@@ -2417,25 +3408,31 @@ static BasinSample basin_orbit(double px, double py, double x0, double y0, int32
             // spherical position induced by one pixel of translation.
             if (m2 < 1.e-30) {out.reach=1.e9; break;}
             if(out.reach<1.e9){
-                double r=ss_ldexp(ss_sqrt(wr*wr+wi*wi)/(1.+m2),we);
+                double r = (we > -900) ? ss_ldexp(ss_sqrt(wr*wr+wi*wi)/(1.+m2),we) : 0.0;
                 out.reach=ss_max(out.reach,r);
             }
             if (i > 0) {
                 const double ex = zr - mkx, ey = zi - mky;
                 if (ex * ex + ey * ey < 1.e-6 * ss_max(1., m2)) { period = i - mark_at; break; }
             }
-            if (i == mark_next) { mkx = zr; mky = zi; mark_at = i; mark_next *= 2; }
+            if (i >= mark_next) {
+                mkx = zr; mky = zi; mark_at = i;
+                while (mark_next <= i && mark_next < (1 << 29)) mark_next <<= 1;
+            }
         }
         if(!nova || out.reach<1.e9){
             double sr = 0., si = 0.;
             basin_slope(zr, zi, five, kd, &sr, &si);
             basin_mul(wr, wi, sr, si, &wr, &wi);
-            if(nova)wr+=ss_ldexp(g_uniforms[U_PSCALE_MANT],(int)g_uniforms[U_PSCALE_EXP]-we);
+            if(nova){
+                if (wr == 0. && wi == 0.) { wr = ps_mant; we = ps_exp; }
+                else if (ps_exp - we > -60) wr += ss_ldexp(ps_mant, ps_exp - we);
+            }
             basin_norm(&wr, &wi, &we);
         }
 
         if (riding) {
-            /* The exact divided difference along the shared orbit. */
+            /* The exact divided difference along the shared orbit in extended-exponent CExp. */
             const double r = ar, s = ai, x = zr, y = zi;
             double a_r = r * r - s * s, a_i = 2 * r * s, b_r = x * x - y * y, b_i = 2 * x * y;
             const double den = a_r * a_r + a_i * a_i, m = b_r * b_r + b_i * b_i;
@@ -2447,9 +3444,8 @@ static BasinSample basin_orbit(double px, double py, double x0, double y0, int32
                 p = t;
             }
             const double fa = (dd - 1. - p * (r + x) + q * (s + y)) / dd, fb = -(q * (r + x) + p * (s + y)) / dd;
-            const double t = fa * dr - fb * di + (nova ? dx : 0.);
-            di = fa * di + fb * dr + (nova ? dy : 0.);
-            dr = t;
+            d = cexp_mul_d(d, fa, fb);
+            if (nova) d = cexp_add(d, dc);
             continue;
         }
         basin_step(&zr, &zi, five, dd, cr, ci);
@@ -2743,7 +3739,7 @@ BROT_EXPORT uint32_t ss_brot_render_rows(int32_t y0, int32_t y1, uint32_t *rgba_
     int32_t palette  = (int32_t)g_uniforms[U_PALETTE];
     int32_t max_iter = (int32_t)g_uniforms[U_MAX_ITER];
     if (max_iter < 16) max_iter = 16;
-    if (max_iter > 1000000) max_iter = 1000000;
+    if (max_iter > 10000000) max_iter = 10000000;
 
     double center_re = g_uniforms[U_CENTER_RE];
     double center_im = g_uniforms[U_CENTER_IM];
@@ -2758,7 +3754,7 @@ BROT_EXPORT uint32_t ss_brot_render_rows(int32_t y0, int32_t y1, uint32_t *rgba_
     double ps_mant   = g_uniforms[U_PSCALE_MANT];
     int32_t ps_exp   = (int32_t)g_uniforms[U_PSCALE_EXP];
     double pscale    = ss_ldexp(ps_mant, ps_exp);
-    int32_t use_fexp = (log10_z > 115.0) ? 1 : 0;
+    int32_t use_fexp = (log10_z > 115.0 || ps_exp < -380 || g_total_ref_len > BROT_REF_MAX_LEN) ? 1 : 0;
     int32_t ssaa     = (int32_t)g_uniforms[U_SSAA_GRID];
     if (ssaa < 1) ssaa = 1;
     if (ssaa > 3) ssaa = 3;
@@ -2814,7 +3810,7 @@ BROT_EXPORT uint32_t ss_brot_render_rows(int32_t y0, int32_t y1, uint32_t *rgba_
                 if (e.escaped) col = shade_escape_pixel(palette, e.d_px, e.smooth, e.nx, e.ny, exposure, phase);
             } else if (family == BROT_FAM_BURNING_SHIP) {
                 EvalResult e0 = use_pert
-                    ? eval_burning_ship_perturb(dx_px, dy_px, ps_mant, ps_exp, max_iter)
+                    ? eval_burning_ship_perturb(dx_px, dy_px, ps_mant, ps_exp, max_iter, use_fexp)
                     : eval_burning_ship_double(cr, ci, pscale, max_iter);
                 rebases += e0.rebases;
                 if (ssaa > 1 && (!e0.escaped || e0.d_px < 5.0)) {
@@ -2831,7 +3827,7 @@ BROT_EXPORT uint32_t ss_brot_render_rows(int32_t y0, int32_t y1, uint32_t *rgba_
                             if (ssaa == 3 && sx == 1 && sy == 1) {
                                 es = e0;
                             } else if (use_pert) {
-                                es = eval_burning_ship_perturb(dx_px + ox, dy_px + oy, ps_mant, ps_exp, max_iter);
+                                es = eval_burning_ship_perturb(dx_px + ox, dy_px + oy, ps_mant, ps_exp, max_iter, use_fexp);
                                 rebases += es.rebases;
                             } else {
                                 es = eval_burning_ship_double(cr + ox * pscale, ci + oy * pscale, pscale, max_iter);
@@ -2851,10 +3847,10 @@ BROT_EXPORT uint32_t ss_brot_render_rows(int32_t y0, int32_t y1, uint32_t *rgba_
                     col = (lr + lg + lb > 1e-5) ? pack_rgba(srgb_oetf(lr), srgb_oetf(lg), srgb_oetf(lb)) : 0xFF000000U;
                 }
             } else if (family == BROT_FAM_JULIA) {
-                EvalResult e = eval_julia(cr, ci, julia_re, julia_im, pscale, max_iter,dx_px,dy_px,use_pert);
+                EvalResult e = eval_julia(cr, ci, julia_re, julia_im, ps_mant, ps_exp, max_iter, dx_px, dy_px, use_pert, use_fexp);
                 if (e.escaped) col = shade_escape_pixel(palette, e.d_px, e.smooth, e.nx, e.ny, exposure, phase);
             } else if (family == BROT_FAM_TRICORN) {
-                EvalResult e0 = use_pert ? power_orbit(dx_px,dy_px,pscale,2,max_iter) : eval_tricorn(cr, ci, pscale, max_iter);
+                EvalResult e0 = use_pert ? power_orbit(dx_px, dy_px, ps_mant, ps_exp, 2, max_iter, use_fexp) : eval_tricorn(cr, ci, pscale, max_iter);
                 if (ssaa > 1 && (!e0.escaped || e0.d_px < 4.5)) {
                     double sr = 0.0, sg = 0.0, sb = 0.0;
                     double inv_n = 1.0 / (double)(ssaa * ssaa);
@@ -2864,7 +3860,7 @@ BROT_EXPORT uint32_t ss_brot_render_rows(int32_t y0, int32_t y1, uint32_t *rgba_
                         double oy = start + (double)sy * step;
                         for (int32_t sx = 0; sx < ssaa; ++sx) {
                             double ox = start + (double)sx * step;
-                            EvalResult es = use_pert ? power_orbit(dx_px+ox,dy_px-oy,pscale,2,max_iter) : eval_tricorn(cr + ox * pscale, ci - oy * pscale, pscale, max_iter);
+                            EvalResult es = use_pert ? power_orbit(dx_px + ox, dy_px - oy, ps_mant, ps_exp, 2, max_iter, use_fexp) : eval_tricorn(cr + ox * pscale, ci - oy * pscale, pscale, max_iter);
                             if (es.escaped) {
                                 double lr, lg, lb;
                                 shade_escape_linear(family, palette, es.d_px, es.smooth, es.nx, es.ny, exposure, phase, &lr, &lg, &lb);
@@ -2878,7 +3874,7 @@ BROT_EXPORT uint32_t ss_brot_render_rows(int32_t y0, int32_t y1, uint32_t *rgba_
                     col = shade_escape_pixel(palette, e0.d_px, e0.smooth, e0.nx, e0.ny, exposure, phase);
                 }
             } else if (family == BROT_FAM_MULTIBROT) {
-                EvalResult e0 = use_pert ? power_orbit(dx_px,dy_px,pscale,power,max_iter) : eval_multibrot(cr, ci, pscale, power, max_iter);
+                EvalResult e0 = use_pert ? power_orbit(dx_px, dy_px, ps_mant, ps_exp, power, max_iter, use_fexp) : eval_multibrot(cr, ci, pscale, power, max_iter);
                 if (ssaa > 1 && (!e0.escaped || e0.d_px < 4.5)) {
                     double sr = 0.0, sg = 0.0, sb = 0.0;
                     double inv_n = 1.0 / (double)(ssaa * ssaa);
@@ -2888,7 +3884,7 @@ BROT_EXPORT uint32_t ss_brot_render_rows(int32_t y0, int32_t y1, uint32_t *rgba_
                         double oy = start + (double)sy * step;
                         for (int32_t sx = 0; sx < ssaa; ++sx) {
                             double ox = start + (double)sx * step;
-                            EvalResult es = use_pert ? power_orbit(dx_px+ox,dy_px-oy,pscale,power,max_iter) : eval_multibrot(cr + ox * pscale, ci - oy * pscale, pscale, power, max_iter);
+                            EvalResult es = use_pert ? power_orbit(dx_px + ox, dy_px - oy, ps_mant, ps_exp, power, max_iter, use_fexp) : eval_multibrot(cr + ox * pscale, ci - oy * pscale, pscale, power, max_iter);
                             if (es.escaped) {
                                 double lr, lg, lb;
                                 shade_escape_linear(family, palette, es.d_px, es.smooth, es.nx, es.ny, exposure, phase, &lr, &lg, &lb);
@@ -3011,7 +4007,7 @@ static uint32_t observe_pixel(int32_t px,int32_t py,int independent) {
     int32_t family   = (int32_t)g_uniforms[U_FAMILY];
     int32_t max_iter = (int32_t)g_uniforms[U_MAX_ITER];
     if (max_iter < 16) max_iter = 16;
-    if (max_iter > 1000000) max_iter = 1000000;
+    if (max_iter > 10000000) max_iter = 10000000;
 
     double center_re = g_uniforms[U_CENTER_RE];
     double center_im = g_uniforms[U_CENTER_IM];
@@ -3020,7 +4016,7 @@ static uint32_t observe_pixel(int32_t px,int32_t py,int independent) {
     double ps_mant   = g_uniforms[U_PSCALE_MANT];
     int32_t ps_exp   = (int32_t)g_uniforms[U_PSCALE_EXP];
     double pscale    = ss_ldexp(ps_mant, ps_exp);
-    int32_t use_fexp = (log10_z > 115.0) ? 1 : 0;
+    int32_t use_fexp = (log10_z > 115.0 || ps_exp < -380 || g_total_ref_len > BROT_REF_MAX_LEN) ? 1 : 0;
     int32_t ssaa     = (int32_t)g_uniforms[U_SSAA_GRID];
     if (ssaa < 1) ssaa = 1;
     if (ssaa > 3) ssaa = 3;
@@ -3032,6 +4028,7 @@ static uint32_t observe_pixel(int32_t px,int32_t py,int independent) {
     double cr = center_re + dx_px * pscale;
     double ci = center_im + dy_px * pscale;
 
+    int can_q736 = (ps_exp > -680 && g_total_ref_len <= BROT_REF_MAX_LEN);
     EvalResult e = {max_iter, 0, 0.0, 0.0, 0.0, 0.0, 0};
     if (family == BROT_FAM_MANDELBROT) {
         e = use_pert
@@ -3039,26 +4036,25 @@ static uint32_t observe_pixel(int32_t px,int32_t py,int independent) {
             : eval_mandelbrot_double(cr, ci, pscale, max_iter);
     } else if (family == BROT_FAM_BURNING_SHIP) {
         e = use_pert
-            ? eval_burning_ship_perturb(dx_px, dy_px, ps_mant, ps_exp, max_iter)
+            ? eval_burning_ship_perturb(dx_px, dy_px, ps_mant, ps_exp, max_iter, use_fexp)
             : eval_burning_ship_double(cr, ci, pscale, max_iter);
     } else if (family == BROT_FAM_JULIA) {
-        // The independent observation is Q32.736. The 25 calibration
-        // samples share the frame reference just like the strip path.
-        e = independent && use_pert ? probe_boundary(dx_px,dy_px,ps_mant,ps_exp,max_iter)
-            : eval_julia(cr,ci,g_uniforms[U_JULIA_RE],g_uniforms[U_JULIA_IM],pscale,max_iter,dx_px,dy_px,use_pert);
+        // Use Q32.736 independent probe only within Q32.736 range; deeper child charts use CExp Pass H perturbation.
+        e = (independent && use_pert && can_q736) ? probe_boundary(dx_px, dy_px, ps_mant, ps_exp, max_iter)
+            : eval_julia(cr, ci, g_uniforms[U_JULIA_RE], g_uniforms[U_JULIA_IM], ps_mant, ps_exp, max_iter, dx_px, dy_px, use_pert, use_fexp);
     } else if (family == BROT_FAM_TRICORN) {
-        e = use_pert ? power_orbit(dx_px,dy_px,pscale,2,max_iter) : eval_tricorn(cr, ci, pscale, max_iter);
+        e = use_pert ? power_orbit(dx_px, dy_px, ps_mant, ps_exp, 2, max_iter, use_fexp) : eval_tricorn(cr, ci, pscale, max_iter);
     } else if (family == BROT_FAM_MULTIBROT) {
-        e = use_pert ? power_orbit(dx_px,dy_px,pscale,(int)g_uniforms[U_POWER],max_iter) : eval_multibrot(cr, ci, pscale, (int32_t)g_uniforms[U_POWER], max_iter);
+        e = use_pert ? power_orbit(dx_px, dy_px, ps_mant, ps_exp, (int)g_uniforms[U_POWER], max_iter, use_fexp) : eval_multibrot(cr, ci, pscale, (int32_t)g_uniforms[U_POWER], max_iter);
     } else if (family == BROT_FAM_NEWTON) {
-        eval_shade_newton(dx_px,dy_px,cr,ci, (int32_t)g_uniforms[U_POWER] == 5 ? 5 : 3,
+        eval_shade_newton(dx_px, dy_px, cr, ci, (int32_t)g_uniforms[U_POWER] == 5 ? 5 : 3,
                           (int32_t)g_uniforms[U_NOVA_FLAG], max_iter,
                           (int32_t)g_uniforms[U_PALETTE], g_uniforms[U_EXPOSURE],
                           g_uniforms[U_PHASE_SHIFT], &e);
     }
 
-    if(family==BROT_FAM_MANDELBROT && use_pert && !g_uniforms[63] && e.escaped && e.d_px<1.e-6)
-        e=probe_boundary(dx_px,dy_px,ps_mant,ps_exp,max_iter);
+    if (family == BROT_FAM_MANDELBROT && use_pert && can_q736 && !g_uniforms[63] && e.escaped && e.d_px < 1.e-6)
+        e = probe_boundary(dx_px, dy_px, ps_mant, ps_exp, max_iter);
     const double skip=independent&&g_uniforms[63]?g_uniforms[60]:0.;
     g_probe_out[0] = (double)e.iter+skip;
     g_probe_out[1] = (double)e.escaped;
@@ -4335,12 +5331,17 @@ BROT_EXPORT uint32_t ss_brot_metro_accumulate(int32_t band, uint32_t proposals, 
     MetroView view={center_re,center_im,half_re,half_im,inv_scale,.5*W,.5*H,
                     re_min,re_max,im_max,.5*H/inv_scale<=.35 || ss_fabs(center_im)>.5*W/inv_scale};
     if(view.local)center_re=0.;
-    const int deep=inv_scale>=1.e12;
+    const int filament = (g_uniforms[22] == 2.0 && g_uniforms[21] >= 1.0 && g_uniforms[20] > 0.0);
+    const int deep = filament || (inv_scale >= 1.e12);
     MetroChart chart;
-    if(deep){
-        metro_center(&chart,&view);
-        inv_scale=1.;
-        center_im*=view.iv;
+    if (deep) {
+        if (!filament) metro_center(&chart, &view);
+        inv_scale = 1.;
+        double scaled_im = view.im * view.iv;
+        if (filament && (scaled_im > 1e15 || scaled_im < -1e15)) {
+            scaled_im = (view.im >= 0.0) ? 1e15 : -1e15;
+        }
+        center_im = scaled_im;
     }
 
     /* Tuned multi-scale mutation envelope per escape band */
@@ -4387,6 +5388,92 @@ BROT_EXPORT uint32_t ss_brot_metro_accumulate(int32_t band, uint32_t proposals, 
     float *cur_im_buf = g_metro_cur_im;
     float *prop_re_buf = g_metro_prop_re;
     float *prop_im_buf = g_metro_prop_im;
+
+    if (filament) {
+        /* Boundary-filament importance sampling for arbitrary child-chart depths (10^12..10^1000+):
+         * Each sheet b in g_ref_orbit[8*b..8*b+7] encodes a BigInt-solved escaping Mandelbrot
+         * parameter c_b* whose k-th iterate lands inside the viewport with local analytic Taylor map
+         * z_k(c_b* + h) = z0 + half_px * (L1 * h + curv * h^2). */
+        int32_t n_sheets = (int32_t)g_uniforms[21];
+        if (n_sheets < 1) n_sheets = 1;
+        if (n_sheets > 8) n_sheets = 8;
+        double half_px = g_uniforms[20];
+        for (uint32_t ch = 0; ch < num_chains; ++ch) {
+            int32_t b = (int32_t)(ch % (uint32_t)n_sheets);
+            const double *sh = g_ref_orbit + 8 * b;
+            double x0 = sh[0], y0 = sh[1];
+            double lx = sh[2], ly = sh[3];
+            double crv_r = sh[4], crv_i = sh[5];
+            double sheet_w = sh[7] > 0.0 ? sh[7] : 1.0;
+
+            double cur_u = 0.0, cur_v = 0.0;
+            double cur_rx = x0, cur_ry = y0;
+            double cur_tgt = sheet_w / (0.04 + lx * lx + ly * ly);
+            cur_re_buf[1] = (float)cur_rx;
+            cur_im_buf[1] = (float)cur_ry;
+
+            for (uint32_t st = 0; st < steps_per_chain + 12U; ++st) {
+                double sigma = 0.04 * ss_exp(metro_u01(&rng) * 3.2);
+                double g0, g1;
+                metro_gauss2(&rng, &g0, &g1);
+                double pu = cur_u + g0 * sigma;
+                double pv = cur_v + g1 * sigma;
+                if (pu * pu + pv * pv > 2.8) {
+                    if (st >= 12U) {
+                        plot_trajectory_upright(dens, W, H, cur_re_buf, cur_im_buf, 2, (float)sheet_w, 0.0, center_im, 1.0);
+                        total_orbits++;
+                    }
+                    continue;
+                }
+                double u2 = pu * pu - pv * pv;
+                double uv2 = 2.0 * pu * pv;
+                double rx = x0 + half_px * (lx * pu - ly * pv + crv_r * u2 - crv_i * uv2);
+                double ry = y0 + half_px * (lx * pv + ly * pu + crv_r * uv2 + crv_i * u2);
+                prop_re_buf[1] = (float)rx;
+                prop_im_buf[1] = (float)ry;
+                int hit = metro_hit(&view, prop_re_buf[1], prop_im_buf[1]);
+                double prop_tgt = 0.0;
+                if (hit > 0) {
+                    double jr = lx + 2.0 * (crv_r * pu - crv_i * pv);
+                    double ji = ly + 2.0 * (crv_r * pv + crv_i * pu);
+                    double j2 = jr * jr + ji * ji;
+                    double v_perp = pv - 0.45 * (crv_r * pu * pu);
+                    double ridge = 0.14 + 0.86 * ss_exp(-4.5 * v_perp * v_perp);
+                    prop_tgt = sheet_w * ridge / (0.04 + j2);
+                }
+                double alpha = (prop_tgt > 0.0 && cur_tgt > 0.0) ? ss_min(1.0, prop_tgt / cur_tgt) : 0.0;
+                if (st >= 12U) {
+                    if (hit > 0 && alpha > 1e-6) {
+                        plot_trajectory_upright(dens, W, H, prop_re_buf, prop_im_buf, 2, (float)(alpha * sheet_w), 0.0, center_im, 1.0);
+                        total_orbits++;
+                    }
+                    if (1.0 - alpha > 1e-6) {
+                        plot_trajectory_upright(dens, W, H, cur_re_buf, cur_im_buf, 2, (float)((1.0 - alpha) * sheet_w), 0.0, center_im, 1.0);
+                        total_orbits++;
+                    }
+                }
+                if (hit > 0 && (alpha >= 1.0 || metro_u01(&rng) < alpha)) {
+                    cur_u = pu; cur_v = pv;
+                    cur_rx = rx; cur_ry = ry;
+                    cur_tgt = prop_tgt;
+                    cur_re_buf[1] = prop_re_buf[1];
+                    cur_im_buf[1] = prop_im_buf[1];
+                    total_accepted++;
+                }
+            }
+        }
+#ifdef __wasm__
+        if (lane_addr && br_private->recording) {
+            br_private->field->state = 1;
+            br_private->field->orbits = total_orbits;
+            br_private->field->accepted = total_accepted;
+            br_private->recording = 0;
+        }
+#endif
+        g_uniforms[27] = (double)total_accepted;
+        g_metro_last_accepted = total_accepted;
+        return total_orbits;
+    }
 
     for (uint32_t ch = 0; ch < num_chains; ++ch) {
         /* Independent streams keep earlier rejection counts from
@@ -5419,6 +6506,8 @@ BROT_EXPORT OpticalCommand *ss_plate_prepare(void) {
     const double *u = g_uniforms;
     int family = (int)u[U_FAMILY];
     if (family==1 || family==2) return 0;
+    int32_t plate_cap = BROT_REF_MAX_LEN * (1 + tangent_family(family));
+    if (u[63] == 0.0 && (g_page_bla_cnt > 0 || g_total_ref_len > plate_cap || (u[U_USE_PERTURB] != 0.0 && u[U_PSCALE_EXP] < -900.0))) return 0;
     int interior=0;
     prepare_scene(&interior);
     plate.count=0;

@@ -7,7 +7,19 @@ const Q=864n,U=1n<<Q,G=128n,span=1n<<136n
 const abs=(x:bigint)=>x<0n?-x:x
 const rounded=(x:bigint)=>(x+(1n<<(G-1n)))>>G
 export function powerKind(f:FractalFamilyId){
- return f==="burning_ship"?-2:0
+ switch(f){
+   case "burning_ship": return -2;
+   case "mandelbrot": return 1;
+   case "tricorn": return 2;
+   case "multibrot": return 3;
+   case "julia": return 4;
+   case "newton": return 7;
+   case "nebulabrot": return 8;
+   case "buddhabrot": return 9;
+ }
+}
+export function isShipPowerKind(f:FractalFamilyId){
+ return powerKind(f)===-2;
 }
 type J=[bigint,bigint,bigint,bigint]
 type Root={re:bigint,im:bigint,kind:number,prefix:number,x:bigint,y:bigint,j:J,m:J,path?:Trail}
@@ -59,11 +71,11 @@ function locate(kind:number,re:bigint,im:bigint){
 // uses absolute Q736 coordinates. A cold visit recovers the same root.
 export function powerLens(f:FractalFamilyId,log:number,re:bigint,im:bigint) {
  const kind=powerKind(f)
- if(!kind || log*Math.LOG2E*Math.LN10<=736-136)return
+ if(kind!==-2 || log*Math.LOG2E*Math.LN10<=736-136)return
  return powerOrigin(kind,re,im,true)
 }
 export function powerOrigin(kind:number,re:bigint,im:bigint,cold=false):Root|undefined{
- if(!kind)return
+ if(kind!==-2)return
  if(marked(re,im))return child(re,im,cold)
  if(held&&held.kind===kind&&abs(re-held.re)<span&&abs(im-held.im)<span)return held
  if(!cold)return
@@ -71,7 +83,7 @@ export function powerOrigin(kind:number,re:bigint,im:bigint,cold=false):Root|und
  if(p&&abs(re-p.re)<span&&abs(im-p.im)<span)return held=p
 }
 export function powerAcquire(kind:number,re:bigint,im:bigint,log:number){
- if(!kind||log<5||log>145)return
+ if(kind!==-2||log<5||log>145)return
  const window=1n<<BigInt(736-Math.floor(log*Math.LOG2E*Math.LN10)-15)
  const end=trace(re<<G,im<<G,768)?.stop
  if(!end)return
