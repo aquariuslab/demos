@@ -5,6 +5,7 @@ import type {
   LightingPreset,
 } from "./engine/BeachComputerApp";
 import { DOCK_BUTTONS, type DockAction, type DockButtonSpec } from "./icons";
+import { readout, SEP } from "./reading";
 
 export interface BeachUiMount {
   readonly dockEl: HTMLElement;
@@ -133,16 +134,20 @@ export function mountBeachUi(controller: BeachComputerController, mount: BeachUi
     buttons.get(action)?.setAttribute(name, value);
   };
 
-  // A reading is separate from the toolbar, with no action styling.
+  // One quiet line in the shared corner. What belongs to a gesture in
+  // progress, or to the open cutaway, speaks beneath it only meanwhile.
   const reading=document.createElement("div");
   reading.id="reading";
   dockEl.before(reading);
+  const guide=document.createElement("div");
+  guide.id="guide";
+  reading.after(guide);
   let firstPlate=0;
   let lastRead=-Infinity,details=false,scrubbing=false;
   const hint=document.createElement("div");
   hint.id="shore-gesture";
-  hint.textContent="tap for a footprint   ·   hold or drag to build";
-  reading.after(hint);
+  hint.textContent="tap for a footprint"+SEP+"hold or drag to build";
+  dockEl.before(hint);
   const dismiss=()=>{
     hint.remove();
     window.removeEventListener("pointerdown",dismiss,true);
@@ -169,18 +174,18 @@ export function mountBeachUi(controller: BeachComputerController, mount: BeachUi
     if(scrubbing!==!!s.scrub||s.paused||firstPlate!==s.plateWidth||now-lastRead>180||details!==s.computerVisible){
       scrubbing=!!s.scrub;
       firstPlate=s.plateWidth;lastRead=now;details=s.computerVisible;
-      const line=`10¹⁸ addresses   ·   ${s.windMps.toFixed(1)} m/s`;
+      const line=`10¹⁸ addresses`+SEP+`${s.windMps.toFixed(1)} m/s`;
       const t=s.timeS-5.25;
       const magnitude=Math.abs(t).toFixed(1);
       const clock=(t<0&&magnitude!=="0.0"?"−":"")+magnitude+" s";
-      const raster=s.plateWidth&&s.plateHeight?s.plateWidth+" × "+s.plateHeight:"";
-      const cadence=s.fps>0 && !s.paused ? "   ·   "+Math.round(s.fps)+" fps":"";
       const q=s.scrub;
       const depth=q?.depth;
-      const water=depth==null?"":"   ·   "+(Math.max(0,depth)*1000).toFixed(2)+" mm water";
-      const site=q?"\n← "+(q.offset<0?"−":"+")+Math.abs(q.offset).toFixed(2)+" s →"+water:"";
-      const text=line+site+(raster?"\n"+raster+cadence:"")+(s.timeDirection<0||t<0?"\n"+clock:"");
+      const water=depth==null?"":SEP+(Math.max(0,depth)*1000).toFixed(2)+" mm water";
+      const site=q?"← "+(q.offset<0?"−":"+")+Math.abs(q.offset).toFixed(2)+" s →"+water:"";
+      const text=readout(s.plateWidth,s.plateHeight,s.fps,s.workMs,s.timeDirection<0||t<0?clock:"",s.paused);
       if(reading.textContent!==text)reading.textContent=text;
+      const said=[site,details?line:""].filter(Boolean).join("\n");
+      if(guide.textContent!==said)guide.textContent=said;
     }
     setAttr("computer", "aria-pressed", String(s.computerVisible));
     setAttr("time", "aria-pressed", String(s.timeDirection === -1));
@@ -325,6 +330,7 @@ export function mountBeachUi(controller: BeachComputerController, mount: BeachUi
       clock.removeEventListener("lostpointercapture",releaseClock);
       window.removeEventListener("blur",blurClock);
       reading.remove();
+      guide.remove();
       dockEl.removeEventListener("click", onClick);
       window.removeEventListener("keydown", onKey);
       dockEl.replaceChildren();

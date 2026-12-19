@@ -45,6 +45,8 @@ export interface WaterComputerSnapshot {
 
   /** Live measured frame rate (Hz). */
   readonly fps: number;
+  /** Mean main-thread work per delivered frame over the same window (ms). */
+  readonly workMs: number;
 
   /** Signed reversible simulation step clock & time state. */
   readonly simStep: number;
@@ -108,7 +110,7 @@ export interface WaterComputerSnapshot {
 }
 
 export type WaterDockSnapshot = Pick<WaterComputerSnapshot,
-  "scaleTier" | "scaleLabel" | "fps" | "simStep" |
+  "scaleTier" | "scaleLabel" | "fps" | "workMs" | "simStep" |
   "timeDirection" | "paused" | "containerForm" | "computerVisible" |
   "opticsPlateWidth" | "opticsPlateHeight" | "fragments" | "parcelInteractions" |
   "viscousHeatJ" | "pooledFraction" | "parcelCount" | "contactBytes" |
@@ -291,6 +293,9 @@ export class WaterComputerApp implements WaterComputerController {
   private apertureHeld = false;
   private droppedTicksVal = 0;
   private measuredFps = 0;
+  private measuredWorkMs = 0;
+  private workSum = 0;
+  private workFrames = 0;
   private resizeObserver: ResizeObserver | null = null;
 
   constructor(mount: WaterComputerMount) {
@@ -834,6 +839,7 @@ export class WaterComputerApp implements WaterComputerController {
       scaleTier: this.scaleTier,
       scaleLabel: scale.label,
       fps: Number(this.measuredFps.toFixed(1)),
+      workMs: Number(this.measuredWorkMs.toFixed(2)),
       simStep: this.fluid.simStep,
       timeDirection: this.timeDirection,
       paused: this.paused,
@@ -1107,6 +1113,7 @@ export class WaterComputerApp implements WaterComputerController {
   private readonly frameLoop = (nowMs: number,view?:StageView): void => {
     this.rafId = 0;
     if (!this.running || this.disposed || this.hidden) return;
+    const began=performance.now();
     const area=view&&this.display?.project?.(this.waterCanvas,view);
     if(view){
       if(this.sizeDue || this.backingW!==view.width || this.backingH!==view.height || this.dpr!==view.dpr ||
@@ -1124,9 +1131,12 @@ export class WaterComputerApp implements WaterComputerController {
       this.lastRendered=this.optics.framesRendered;
       this.lastFrameMs=nowMs;
       this.measuredFps=0;
+      this.measuredWorkMs=this.workSum=this.workFrames=0;
     } else if (nowMs - this.lastFrameMs >= 500) {
       const frames = this.optics.framesRendered;
       this.measuredFps = 1000 * (frames - this.lastRendered) / (nowMs - this.lastFrameMs);
+      this.measuredWorkMs = this.workFrames ? this.workSum / this.workFrames : 0;
+      this.workSum = this.workFrames = 0;
       this.lastFrameMs = nowMs;
       this.lastRendered = frames;
     }
@@ -1144,6 +1154,10 @@ export class WaterComputerApp implements WaterComputerController {
     this.endpointDue=exposed;
     const ready=exposed || this.presentWater();
     this.lastDisplayStep=this.fluid.simStep;
+    if (moving) {
+      this.workSum+=performance.now()-began;
+      this.workFrames++;
+    }
     if (exposed || !ready || (!this.apertureHeld && this.moving && !this.paused && !this.machineHeld) || this.computer.visible) {
       this.requestFrame();
     } else {

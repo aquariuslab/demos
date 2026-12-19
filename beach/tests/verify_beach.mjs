@@ -946,7 +946,8 @@ export async function overlays(page, visible) {
   await sleep(120);
 }
 
-export const READOUT_RE = /^10¹⁸ addresses\s+·\s+\d+\.\d m\/s\n[1-9]\d* × [1-9]\d*(?:   ·   \d+ fps)?$/;
+// One line: raster, then the delivered cadence and measured work, or rest.
+export const READOUT_RE = /^(?:−?\d+\.\d s  ·  )?[1-9]\d* × [1-9]\d*  ·  (?:\d+ fps(?:  ·  (?:<0\.1|\d+\.\d) ms cpu)?|at rest|paused)$/;
 
 export async function startPreview(port) {
   const vite = join(ROOT, "node_modules", ".bin", "vite");
@@ -1122,7 +1123,6 @@ async function liveChecks(ledger, url, record) {
     ledger.record(
       "live:readout-format",
       READOUT_RE.test(s1.readout) &&
-        s1.readout.includes(s1.windMps.toFixed(1)+" m/s") &&
         s1.scaleLabel === "1.00e18" &&
         s1.addressablePopulation === "1000000000000000000",
       { readout: s1.readout, workingSlabBytes: s1.workingSlabBytes, addressable: s1.addressablePopulation },
@@ -1528,14 +1528,14 @@ async function liveChecks(ledger, url, record) {
       negative.splash === true &&
         negative.at525.step === 630 &&
         negative.zeroClean.step === 0 &&
-        negative.zeroClean.readout.endsWith("−5.3 s") &&
+        negative.zeroClean.readout.startsWith("−5.3 s  ·  ") &&
         negative.at525again.digest === negative.at525.digest &&
         negative.at55.step === 660 &&
         negative.at55.digest !== negative.at525.digest &&
         negative.zeroAfterSplash.digest === negative.zeroClean.digest &&
         negative.minus25.step === -300 &&
         negative.minus25.timeS === -2.5 &&
-        /−7\.8 s$/.test(negReadout) &&
+        /^−7\.8 s  ·  /.test(negReadout) &&
         negative.minus60.step === -720 &&
         negative.zeroUp.digest === negative.zeroClean.digest &&
         negative.back55.digest === negative.at55.digest &&
@@ -1543,7 +1543,7 @@ async function liveChecks(ledger, url, record) {
         ranBack.direction === -1 &&
         ranBack.step < 0 &&
         ranBack.timeS < 0 &&
-        /−\d+\.\d s$/.test(ranBack.readout),
+        /^−\d+\.\d s  ·  /.test(ranBack.readout),
       record.negativeTime,
     );
 

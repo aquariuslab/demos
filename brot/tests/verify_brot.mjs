@@ -846,7 +846,10 @@ export function zoomLabelFor(log10Zoom) {
   return `${m.toFixed(2)}e${e < 0 ? "-" : "+"}${String(Math.abs(e)).padStart(2, "0")}`;
 }
 
-export const READOUT_RE = /^\d\.\d\de[+-]\d+×\s+·\s+[\d,]+ iter max/;
+// One line: depth (or samples, or the clock in reverse), raster, cadence and work, or rest.
+export const READOUT_RE = /^(?:10[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+×|[\d.]+×|[\d,]+ samples|−?[\d,]+ steps)  ·  [1-9]\d* × [1-9]\d*  ·  (?:\d+ fps(?:  ·  (?:<0\.1|\d+\.\d) ms cpu)?|at rest|paused)$/;
+const SUP = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+export const depthFor = (z) => z >= 3 ? "10" + String(Math.floor(z)).replace(/\d/g, (d) => SUP[+d]) + "×" : Number((10 ** z).toPrecision(3)) + "×";
 
 // ---------------------------------------------------------------------------------------------
 // Live checks
@@ -1016,9 +1019,8 @@ export async function liveChecks(ledger, url) {
     ledger.record(
       "live:readout-format",
       READOUT_RE.test(s1.readout) &&
-        s1.readout.startsWith(s1.zoomLabel) &&
-        s1.zoomLabel === zoomLabelFor(s1.log10Zoom) &&
-        s1.readout.includes(s1.maxIter.toLocaleString("en-US")+" iter max"),
+        s1.readout.startsWith(depthFor(s1.log10Zoom) + "  ·  ") &&
+        s1.zoomLabel === zoomLabelFor(s1.log10Zoom),
       { readout: s1.readout, zoomLabel: s1.zoomLabel, log10Zoom: s1.log10Zoom },
     );
 
@@ -1051,7 +1053,7 @@ export async function liveChecks(ledger, url) {
           d.slabBreakdown.nativeOrbitAndTables >= 3*d.slabBreakdown.deepRefOrbit) &&
         deep.length >= 1 &&
         depths.some((d) => d.log10Zoom >= 30) &&
-        depths.every((d) => d.workingSlabKb===Number((d.workingSlabBytes/1024).toFixed(1)) && d.readout.includes(d.zoomLabel+"×")),
+        depths.every((d) => d.workingSlabKb===Number((d.workingSlabBytes/1024).toFixed(1)) && d.readout.startsWith(depthFor(d.log10Zoom)+"  ·  ")),
       {
         bytes: [...bytes], history: depths.map(d=>d.retainedHistoryBytes),
         kb: depths[0].workingSlabKb,
@@ -1324,7 +1326,7 @@ export async function liveChecks(ledger, url) {
         rewind.view.d3 !== rewind.steps.d0 &&
         JSON.stringify(rewind.view.after) === JSON.stringify(rewind.view.before) &&
         rewind.negative.negMidStep <= -120 &&
-        rewind.negative.negReadout.endsWith("−140 steps") &&
+        rewind.negative.negReadout.startsWith("−140 steps  ·  ") &&
         rewind.negative.exact,
       rewind,
     );

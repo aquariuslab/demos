@@ -36,7 +36,7 @@ html, body {
   user-select: none;
   -webkit-touch-callout: none;
 }
-html { background: #152432; }
+html { background: #000; }
 /* The actual canvas is normal document content. Safari can sample it
    beneath its floating chrome without crossing a clipped parent layer. */
 #stage {
@@ -203,27 +203,73 @@ canvas:active { cursor: grabbing; }
   src: url("/fonts/budmax-058.woff2") format("woff2");
   font-display: swap;
 }
-#reading, #fluid-gesture {
+/* One quiet line in the same corner on every aquarius surface, level
+   with the home mark. Interaction states speak beneath it meanwhile. */
+#reading, #guide {
   position: fixed;
   z-index: 4;
-  top: max(16px, calc(env(safe-area-inset-top) + 9px));
-  left: max(16px, calc(env(safe-area-inset-left) + 10px));
-  color: rgba(255,255,255,.9);
-  font: clamp(12px, 3.55vw, 14px)/1.42 BudMax, ui-monospace, monospace;
+  left: max(16px, calc(env(safe-area-inset-left) + 12px));
+  max-width: calc(100vw - max(16px, calc(env(safe-area-inset-left) + 12px)) - max(.25rem, env(safe-area-inset-right)) - 3.25rem);
+  color: #fff;
+  font: 13px/16px BudMax, ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
-  letter-spacing: .035em;
-  white-space: pre-line;
-  text-shadow: 0 1px 4px #000b, 0 0 9px #0006;
+  letter-spacing: .04em;
+  text-shadow: 0 0 1px rgba(0,0,0,.9), 0 0 1px rgba(0,0,0,.9), 0 0 5px rgba(0,0,0,.5), 0 1px 10px rgba(0,0,0,.35);
   pointer-events: none;
   user-select: none;
 }
-
-
-#fluid-gesture {
-  margin-top: calc(2.84 * clamp(12px, 3.55vw, 14px) + 3px);
-  font-size: clamp(11px,3.3vw,14px);
-  white-space: nowrap;
+#reading {
+  top: calc(max(9px, env(safe-area-inset-top)) + 16px);
+  white-space: pre;
+  overflow: hidden;
 }
+#guide {
+  top: calc(max(9px, env(safe-area-inset-top)) + 40px);
+  line-height: 18px;
+  white-space: pre-line;
+  color: rgba(255, 255, 255, .8);
+}
+#guide:empty {display: none}
+@media (max-resolution: 1.5dppx) {
+  #reading, #guide, #water-gesture, #shore-gesture, #fluid-gesture {font-size: 14px}
+}
+
+/* A still of the waterfall, framed in the darkroom, where the live
+   instrument cannot open. */
+#fluid-still {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+  pointer-events: none;
+}
+#stage:has(#fluid-still) #instrument-dock {display: none}
+
+/* A first gesture, said once above the dock and gone at the first touch. */
+#water-gesture, #shore-gesture, #fluid-gesture {
+  position: fixed;
+  z-index: 4;
+  left: 50%;
+  bottom: calc(max(14px, calc(env(safe-area-inset-bottom) + 8px)) + 60px);
+  transform: translateX(-50%);
+  color: rgba(255, 255, 255, .9);
+  font: 13px/16px BudMax, ui-monospace, monospace;
+  letter-spacing: .04em;
+  white-space: nowrap;
+  text-shadow: 0 0 1px rgba(0,0,0,.9), 0 0 1px rgba(0,0,0,.9), 0 0 5px rgba(0,0,0,.5), 0 1px 10px rgba(0,0,0,.35);
+  pointer-events: none;
+  user-select: none;
+  animation: aq-hint .9s ease .5s both;
+}
+@keyframes aq-hint {from {opacity: 0}}
+@media (prefers-reduced-motion: reduce) {
+  #water-gesture, #shore-gesture, #fluid-gesture {animation: none}
+}
+
+
 
 #fluid-return {
   position: absolute;
@@ -237,13 +283,6 @@ canvas:active { cursor: grabbing; }
   box-shadow: 0 0 0 1px #1426308c, inset 0 0 0 1px #1426308c;
 }
 
-/* Keep the instrument inside the visible window, independent of the
-   full panel and of the current address-bar position. */
-#reading, #shore-gesture, #water-gesture, #fluid-gesture {
-  inset-inline-start: max(16px, calc(env(safe-area-inset-left) + 10px));
-  max-width: calc(100vw - max(32px, env(safe-area-inset-left) + env(safe-area-inset-right) + 20px));
-}
-#reading {overflow-wrap:anywhere}
-#stage:has(#computer-viewport[data-ready="true"]:not([hidden])) #reading {
+#stage:has(#computer-viewport[data-ready="true"]:not([hidden])) :is(#reading, #guide) {
   max-width: calc(100vw - min(46vmin, max(111px, 100vw - 226px), 440px) - 36px);
 }

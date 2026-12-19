@@ -57,6 +57,8 @@ export interface BeachComputerSnapshot {
 
   /** Live measured cadence (Hz). */
   readonly fps: number;
+  /** Mean main-thread work per delivered frame over the same window (ms). */
+  readonly workMs: number;
 
   /** Exact signed lattice clock (seconds, timeS === simStep / 120) & 120 Hz step counter. */
   readonly timeS: number;
@@ -111,7 +113,7 @@ export interface BeachComputerSnapshot {
 }
 
 export type BeachDockSnapshot = Pick<BeachComputerSnapshot,
-  "fps" | "timeS" | "timeDirection" | "scrub" |
+  "fps" | "workMs" | "timeS" | "timeDirection" | "scrub" |
   "sunMinute" | "sunLive" | "paused" | "lightingPreset" | "cameraPreset" | "windMps" |
   "computerVisible" | "plateWidth" | "plateHeight">;
 
@@ -264,6 +266,9 @@ export class BeachComputerApp implements BeachComputerController {
   private apertureHeld = false;
   private droppedTicksVal = 0;
   private measuredFps = 0;
+  private measuredWorkMs = 0;
+  private workSum = 0;
+  private workFrames = 0;
   private resizeObserver: ResizeObserver | null = null;
 
   constructor(mount: BeachComputerMount) {
@@ -853,6 +858,7 @@ export class BeachComputerApp implements BeachComputerController {
     const simStep = this.pool.latticeReady ? this.pool.simStep : this.targetStep;
     return {
       fps: Number(this.measuredFps.toFixed(1)),
+      workMs: Number(this.measuredWorkMs.toFixed(2)),
       timeS: simStep / LATTICE_HZ,
       timeDirection: this.timeDirection,
       scrub: this.scrub ? { offset: (simStep-this.scrub.from)/LATTICE_HZ,
@@ -1159,6 +1165,7 @@ export class BeachComputerApp implements BeachComputerController {
 
   private readonly frameLoop = (nowMs: number,view?:StageView): void => {
     if (!this.running || this.disposed) return;
+    const began=performance.now();
     this.rafId=0;
     this.requestFrame();
     if(view){
@@ -1173,6 +1180,8 @@ export class BeachComputerApp implements BeachComputerController {
     if (nowMs - this.lastFrameMs >= 500) {
       const frames = this.pool.framesRendered;
       this.measuredFps = 1000 * (frames - this.lastRendered) / (nowMs - this.lastFrameMs);
+      this.measuredWorkMs = this.workFrames ? this.workSum / this.workFrames : 0;
+      this.workSum = this.workFrames = 0;
       this.lastFrameMs = nowMs;
       this.lastRendered = frames;
     }
@@ -1199,7 +1208,8 @@ export class BeachComputerApp implements BeachComputerController {
       seed: this.seed,
       isRest,
     });
-
+    this.workSum+=performance.now()-began;
+    this.workFrames++;
 
     this.emitSnapshot();
   };

@@ -1,5 +1,6 @@
 import type { WaterComputerController, WaterDockSnapshot } from "./engine/WaterComputerApp";
 import { DOCK_BUTTONS, type DockAction, type DockButtonSpec } from "./icons";
+import { power, readout, SEP } from "./reading";
 
 export interface InstrumentUiMount {
   readonly dockEl: HTMLElement;
@@ -65,12 +66,19 @@ export function mountInstrumentUi(
     buttons.get(action)?.setAttribute(name, value);
   };
 
-  // A reading is separate from the toolbar, with no action styling.
+  // One quiet line in the shared corner. What belongs to a gesture in
+  // progress, or to the open cutaway, speaks beneath it only meanwhile.
   const reading=document.createElement("div");
   reading.id="reading";
   dockEl.before(reading);
+  const guide=document.createElement("div");
+  guide.id="guide";
+  reading.after(guide);
   let firstPlate=0;
   let lastRead=-Infinity,details=false,wasNegative=false,held=false;
+  // A new rod scale changes nothing a glance can see, so its tier is said
+  // beneath the reading for a moment.
+  let lastTier=-1,tierUntil=0;
   const ring=document.createElement("div");
   ring.id="water-return";
   ring.hidden=true;
@@ -78,8 +86,8 @@ export function mountInstrumentUi(
   document.getElementById("stage")!.append(ring);
   const hint=document.createElement("div");
   hint.id="water-gesture";
-  hint.textContent="drag to pour   ·   hold to shift one contact";
-  reading.after(hint);
+  hint.textContent="drag to pour"+SEP+"hold to shift one contact";
+  dockEl.before(hint);
   const dismiss=()=>{
     hint.remove();
     window.removeEventListener("pointerdown",dismiss,true);
@@ -96,15 +104,20 @@ export function mountInstrumentUi(
       ring.style.top=(point.y*100)+"%";
     }
     if(ring.hidden===!!point)ring.hidden=!point;
+    if(lastTier!==s.scaleTier){
+      if(lastTier>=0){
+        tierUntil=now+2600;
+        setTimeout(()=>{lastRead=-Infinity;render(controller.getDockSnapshot());},2700);
+      }
+      lastTier=s.scaleTier;lastRead=-Infinity;
+    }
     if(held!==!!s.heldContact||firstPlate!==s.opticsPlateWidth||now-lastRead>180||details!==s.computerVisible||s.paused||wasNegative!==(s.simStep<0)){
       wasNegative=s.simStep<0;
       firstPlate=s.opticsPlateWidth;lastRead=now;details=s.computerVisible;
-      const line=s.fragments ? `${s.fragments} shards   ·   ${s.parcelCount.toLocaleString("en-US")} parcels` : `${["10¹⁵","10¹⁸","10²¹","10²⁴"][s.scaleTier]} rods   ·   ${s.parcelCount.toLocaleString("en-US")} parcels`;
+      const line=(s.fragments ? `${s.fragments} shards` : `${power(15+3*s.scaleTier)} rods`)+SEP+`${s.parcelCount.toLocaleString("en-US")} parcels`;
       const t=s.simStep/60;
       const magnitude=Math.abs(t).toFixed(1);
       const clock=(t<0&&magnitude!=="0.0"?"−":"")+magnitude+" s";
-      const raster=s.opticsPlateWidth&&s.opticsPlateHeight?s.opticsPlateWidth+" × "+s.opticsPlateHeight:"";
-      const cadence=s.fps>0 && !s.paused ? "   ·   "+Math.round(s.fps)+" fps":"";
       const pairs=s.parcelInteractions>0 ? "\n"+s.parcelInteractions.toLocaleString("en-US")+" pair interactions" : "";
       const joules=details?s.viscousHeatJ:0;
       const heat=details&&joules>=.000001 ? "\n"+(joules<1?(joules*1000).toFixed(2)+" mJ":joules.toFixed(3)+" J")+" viscous heat" : "";
@@ -121,8 +134,10 @@ export function mountInstrumentUi(
       const back=point?"\n"+(point.steps?"step "+point.steps+"   ·   ":"")+"hold ring to change\ntap clock to replay":
         !pick && s.comparison?"\nswipe clock to compare   ·   "+s.comparison:
         !pick && s.canReturn && s.timeDirection===1?"\nhold clock to return to touch":"";
-      const text=line+choice+back+(raster?"\n"+raster+cadence:"")+(details?contacts+pairs+heat+pool:"")+(s.timeDirection<0||t<0?"\n"+clock:"");
+      const text=readout(s.opticsPlateWidth,s.opticsPlateHeight,s.fps,s.workMs,s.timeDirection<0||t<0?clock:"",s.paused);
       if(reading.textContent!==text)reading.textContent=text;
+      const said=(choice+back+(details||now<tierUntil?"\n"+line:"")+(details?contacts+pairs+heat+pool:"")).replace(/^\n/,"");
+      if(guide.textContent!==said)guide.textContent=said;
     }
     setAttr("computer", "aria-pressed", String(s.computerVisible));
     setAttr("time", "aria-pressed", String(s.timeDirection === -1));
@@ -240,6 +255,7 @@ export function mountInstrumentUi(
       time.removeEventListener("pointercancel",lift);
       ring.remove();
       reading.remove();
+      guide.remove();
       dockEl.removeEventListener("click", onClick);
       window.removeEventListener("keydown", onKey);
       dockEl.replaceChildren();

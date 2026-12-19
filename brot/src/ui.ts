@@ -5,6 +5,7 @@ import type {
   PaletteId,
 } from "./engine/BrotComputerApp";
 import { DOCK_BUTTONS, type DockAction, type DockButtonSpec } from "./icons";
+import { power, readout, SEP } from "./reading";
 
 export interface BrotUiMount {
   readonly dockEl: HTMLElement;
@@ -95,10 +96,14 @@ export function mountBrotUi(controller: BrotComputerController, mount: BrotUiMou
     buttons.get(action)?.setAttribute(name, value);
   };
 
-  // A reading is separate from the toolbar, with no action styling.
+  // One quiet line in the shared corner. What belongs to a gesture in
+  // progress, or to the open cutaway, speaks beneath it only meanwhile.
   const reading=document.createElement("div");
   reading.id="reading";
   dockEl.before(reading);
+  const guide=document.createElement("div");
+  guide.id="guide";
+  reading.after(guide);
   // Only the opening view has a marked eye. Use the canvas coordinate
   // system here, even when browser controls shorten the visible viewport.
   const eye=document.createElement("div");
@@ -121,13 +126,19 @@ export function mountBrotUi(controller: BrotComputerController, mount: BrotUiMou
     const now=performance.now();
     if(s.paused||firstPlate!==s.plateWidth||now-lastRead>180||details!==s.computerVisible){
       firstPlate=s.plateWidth;lastRead=now;details=s.computerVisible;
-      const line=s.metropolisSamples && s.precisionMode==="metropolis" ? `${s.metropolisSamples.toLocaleString("en-US")} samples` : `${s.zoomLabel}×   ·   ${s.maxIter.toLocaleString("en-US")} iter max`;
+      const sampled=s.metropolisSamples && s.precisionMode==="metropolis";
+      const z=s.log10Zoom;
+      const depth=z>=3 ? power(Math.floor(z))+"×" : Number((10**z).toPrecision(3))+"×";
       const t=s.simStep;
       const clock=(t<0?"−":"")+Math.abs(t).toLocaleString("en-US")+" steps";
-      const raster=s.plateWidth&&s.plateHeight?s.plateWidth+" × "+s.plateHeight:"";
-      const cadence=s.fps>0 && !s.paused ? "   ·   "+Math.round(s.fps)+" fps":"";
-      const text=line+(s.diving ? "\n↑ faster   ↓ return" : "")+(raster?"\n"+raster+cadence:"")+(s.timeDirection<0||t<0?"\n"+clock:"");
+      const back=s.timeDirection<0||t<0;
+      const lead=back ? clock : sampled ? `${s.metropolisSamples.toLocaleString("en-US")} samples` : depth;
+      const text=readout(s.plateWidth,s.plateHeight,s.fps,s.workMs,lead,s.paused);
       if(reading.textContent!==text)reading.textContent=text;
+      const said=[s.diving ? "↑ faster"+SEP+"↓ return" : "",
+        back ? depth : "",
+        details ? `${s.zoomLabel}×`+SEP+`${s.maxIter.toLocaleString("en-US")} iter max` : ""].filter(Boolean).join("\n");
+      if(guide.textContent!==said)guide.textContent=said;
     }
     setAttr("computer", "aria-pressed", String(s.computerVisible));
     setAttr("time", "aria-pressed", String(s.timeDirection === -1));
@@ -216,6 +227,7 @@ export function mountBrotUi(controller: BrotComputerController, mount: BrotUiMou
     dispose(): void {
       dismissEye();
       reading.remove();
+      guide.remove();
       dockEl.removeEventListener("click", onClick);
       window.removeEventListener("keydown", onKey);
       dockEl.replaceChildren();

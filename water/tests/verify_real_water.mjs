@@ -661,7 +661,8 @@ export const EXPR = {
       sharedSlabActive: s.sharedSlabActive, isSettled: s.isSettled, tiltRad: s.tiltRad,
       rewindDepth: s.rewindDepth, rewindCapacity: s.rewindCapacity, crossOriginIsolated: self.crossOriginIsolated,
       canvasW: c.width, canvasH: c.height, innerW: innerWidth, innerH: innerHeight, dpr: devicePixelRatio,
-      readout: document.getElementById('reading').textContent }; })()`,
+      readout: document.getElementById('reading').textContent,
+      guide: document.getElementById('guide')?.textContent ?? '' }; })()`,
   ready: `(() => { const a = window.__aquariusWater; if (!a) return { ok: false };
     const s = a.getSnapshot(); return { ok: s.machineBytes > 0 && s.opticsFramesRendered > 0 && s.parcelInteractions > 0 }; })()`,
   nativePlate: `(() => { const a = window.__aquariusWater; if (!a) return { ok: false }; const s = a.getSnapshot();
@@ -818,7 +819,8 @@ export async function liveChecks(ledger, url) {
       bytesSet.size === 1 &&
         tiers.map((t) => t.scaleLabel).join(",") === "1.00e24,1.00e15,1.00e18,1.00e21,1.00e24" &&
         new Set(volScales).size === 4 &&
-        tiers.every((t) => t.readout.startsWith(["10¹⁵","10¹⁸","10²¹","10²⁴"][t.scaleTier] + " rods") && t.readout.includes("8,192 parcels")) &&
+        tiers.slice(1).every((t) => t.guide.startsWith(["10¹⁵","10¹⁸","10²¹","10²⁴"][t.scaleTier] + " rods") && t.guide.includes("8,192 parcels")) &&
+        tiers.every((t) => /^[1-9]\d* × [1-9]\d*  ·  /.test(t.readout) && !t.readout.includes("\n")) &&
         probes.firstOk &&
         probes.lastOk &&
         probes.population === "1000000000000000000000000",
@@ -949,7 +951,7 @@ export async function liveChecks(ledger, url) {
         rewind.pour.p0 === rewind.pour.p2 &&
         rewind.pour.p0 !== rewind.pour.p1 &&
         rewind.negative.negMidStep <= -120 &&
-        /−[0-9]+[.][0-9] s/.test(rewind.negative.negReadout) &&
+        /^−[0-9]+[.][0-9] s  ·  /.test(rewind.negative.negReadout) &&
         rewind.negative.exact,
       rewind,
     );

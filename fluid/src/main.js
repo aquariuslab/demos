@@ -2,6 +2,7 @@ import {createOptics} from './optics.mjs'
 import {writer} from './visit.js'
 import {gestures} from './gestures.js'
 import {lens} from './lens.js'
+import {readout,SEP} from './reading.js'
 
 function boot() {
   const stage=window.__aquariusStage
@@ -9,16 +10,33 @@ function boot() {
   const canvas=document.getElementById('fluid-viewport')
   const script=new URL(document.getElementById('fluid-program').dataset.worker,document.baseURI)
   const reading=document.getElementById('reading'), ring=document.getElementById('fluid-return')
+  // One quiet line in the shared corner; a followed particle or the open
+  // cutaway speaks beneath it only meanwhile.
+  const guide=document.createElement('div')
+  guide.id='guide'
+  reading.after(guide)
   const events=new AbortController(),{signal}=events
   const pausedAtBirth=matchMedia('(prefers-reduced-motion: reduce)').matches
   let paused=pausedAtBirth, reverse=false, held=false, closed=false, failed=false, busy=false
   let room,frame,visit,optic,loupe,visible=false,shapes=[],selected=1,focus=-1
   let last=0,raf=0,restart=true,submissions=0,pendingSeek=null,pendingPick=null
   let redraw=false,needsResize=true,detail=false,beginGrip=true,wait=null
+  let rate=0,work=0,since=0,counted=0,spent=0,drawn=0
   function fault(err){
     if(closed)return
     failed=true;paused=true
-    reading.textContent='could not open fluid'
+    // A browser that cannot run the waterfall live still sees it, as a
+    // still in the darkroom, and the reading says plainly that it is one.
+    const card=document.querySelector('meta[property="og:image"]')
+    if(card&&!document.getElementById('fluid-still')){
+      const still=new Image()
+      still.id='fluid-still';still.alt='';still.decoding='async'
+      still.onerror=()=>still.remove()
+      still.src='./og/'+card.content.split('/').pop()
+      canvas.after(still)
+    }
+    reading.textContent='still'+SEP+"fluid can't run live here"
+    guide.textContent=''
     console.error(err)
   }
   function update(){
@@ -28,11 +46,19 @@ function boot() {
     const t=performance.now()
     if(t-last<140 && !paused && !detail)return
     last=t;detail=false
-    let label=frame.count.toLocaleString('en-US')+' particles'
-    if(focus!==-1)label+='   ·   '+focus
-    label+='\n'+canvas.width+' × '+canvas.height+'   ·   '+frame.time.toFixed(2)+' s'
-    if(visible)label+='\n'+frame.events+(frame.events===1?' pose':' poses')
+    const label=readout(canvas.width,canvas.height,rate,work,reverse||paused?frame.time.toFixed(2)+' s':'',paused)
     if(reading.textContent!==label)reading.textContent=label
+    const said=[focus!==-1?'following '+focus:'',
+      visible?frame.count.toLocaleString('en-US')+' particles'+SEP+frame.events+(frame.events===1?' pose':' poses'):''].filter(Boolean).join('\n')
+    if(guide.textContent!==said)guide.textContent=said
+  }
+  // Delivered cadence and main-thread work over half-second windows.
+  function measure(now){
+    if(paused||!since){since=now;counted=submissions;spent=drawn=0;if(paused)rate=work=0;return}
+    if(now-since<500)return
+    rate=1000*(submissions-counted)/(now-since)
+    work=drawn?spent/drawn:0
+    since=now;counted=submissions;spent=drawn=0
   }
   function resize(){
     needsResize=true;redraw=true;wake()
@@ -130,7 +156,12 @@ function boot() {
     if(view&&(cameraW!==view.width||cameraH!==view.height||
       (area&&(left!==area.x||top!==area.y||canvas.width!==area.width||canvas.height!==area.height))))
       needsResize=redraw=true
-    if(redraw)draw(now,view,area)
+    if(redraw){
+      const began=performance.now()
+      draw(now,view,area)
+      spent+=performance.now()-began;drawn++
+    }
+    measure(now)
     if(paused&&!pendingSeek&&!visit.offered){if(redraw)wake();return}
     // the screen supplies its timestamp and the visitor's command.
     // only the resident writer selects a physical substep.

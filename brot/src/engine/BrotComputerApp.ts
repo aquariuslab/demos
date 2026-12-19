@@ -85,6 +85,8 @@ export interface BrotComputerSnapshot {
   readonly workingSlabKb: number;
   readonly slabBreakdown: Readonly<Record<string, number>>;
   readonly fps: number;
+  /** Mean main-thread work per delivered frame over the same window (ms). */
+  readonly workMs: number;
 
   readonly simStep: number;
   readonly timeDirection: TimeDirection;
@@ -117,7 +119,7 @@ export type BrotDockSnapshot = Pick<BrotComputerSnapshot,
   "family" | "landmarkId" | "landmarkLabel" | "palette" | "log10Zoom" |
   "diving" | "zoomLabel" | "maxIter" | "precisionMode" | "metropolisSamples" |
   "simStep" | "timeDirection" | "paused" | "computerVisible" | "plateWidth" |
-  "plateHeight" | "fps">;
+  "plateHeight" | "fps" | "workMs">;
 
 export interface BrotComputerMount {
   readonly brotCanvas: HTMLCanvasElement;
@@ -622,6 +624,9 @@ export class BrotComputerApp implements BrotComputerController {
   private apertureHeld = false;
   private droppedTicksVal = 0;
   private measuredFps = 0;
+  private measuredWorkMs = 0;
+  private workSum = 0;
+  private workFrames = 0;
   private resizeObserver: ResizeObserver | null = null;
 
   constructor(mount: BrotComputerMount) {
@@ -1523,6 +1528,7 @@ export class BrotComputerApp implements BrotComputerController {
       simStep: this.simStep, timeDirection: this.timeDirection, paused: this.paused,
       computerVisible: this.computer.visible, plateWidth: this.pool.plateWidth,
       plateHeight: this.pool.plateHeight, fps: Number(this.measuredFps.toFixed(1)),
+      workMs: Number(this.measuredWorkMs.toFixed(2)),
     };
   }
 
@@ -1583,6 +1589,7 @@ export class BrotComputerApp implements BrotComputerController {
       workingSlabKb: Number((workingSlabBytes / 1024).toFixed(1)),
       slabBreakdown,
       fps: Number(this.measuredFps.toFixed(1)),
+      workMs: Number(this.measuredWorkMs.toFixed(2)),
 
       simStep: this.simStep,
       timeDirection: this.timeDirection,
@@ -1843,6 +1850,7 @@ export class BrotComputerApp implements BrotComputerController {
 
   private readonly frameLoop = (nowMs: number,view?:BrotDisplayView): void => {
     if (!this.running || this.disposed) return;
+    const began=performance.now();
     if(view){
       if(view.serial===this.lastOpportunity)return;
       this.lastOpportunity=view.serial;
@@ -1871,9 +1879,12 @@ export class BrotComputerApp implements BrotComputerController {
       this.lastFrameMs=nowMs;
       this.lastRendered=this.pool.framesRendered;
       this.measuredFps=0;
+      this.measuredWorkMs=this.workSum=this.workFrames=0;
     } else if (nowMs - this.lastFrameMs >= 500) {
       const frames = this.pool.framesRendered;
       this.measuredFps = 1000 * (frames - this.lastRendered) / (nowMs - this.lastFrameMs);
+      this.measuredWorkMs = this.workFrames ? this.workSum / this.workFrames : 0;
+      this.workSum = this.workFrames = 0;
       this.lastFrameMs = nowMs;
       this.lastRendered = frames;
     }
@@ -1893,6 +1904,10 @@ export class BrotComputerApp implements BrotComputerController {
         this.backingH,
         this.displayInput(isInteractive, isAnimating),view,
       );
+    }
+    if (moving) {
+      this.workSum+=performance.now()-began;
+      this.workFrames++;
     }
 
     this.emitSnapshot();
