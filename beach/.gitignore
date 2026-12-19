@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.wrangler/
+.DS_Store
+native/*.o
+native/beach_realm_1e18_emu
+native/softspace_beach_selftest

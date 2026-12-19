@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <script id="world-files" data-program="./space/softspace_beach.wasm" data-shared="./space/softspace_beach_shared.wasm" data-arrival="./space/arrival.tide">
+      if (location.protocol !== "file:") {
+        const tag = document.currentScript;
+        tag.requests = new Map();
+        const shared = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer !== "undefined";
+        for (const path of [shared ? tag.dataset.shared : tag.dataset.program,tag.dataset.arrival]) {
+          const url = new URL(path, document.baseURI).href;
+          const integrity = path === tag.dataset.arrival ? "AQ_COAST_SRI" : "";
+          tag.requests.set(url, fetch(url, {priority: "high", integrity}).catch(() => null));
+        }
+      }
+    </script>
+    <meta name="color-scheme" content="dark" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="aquarius beach" />
+    <meta name="application-name" content="aquarius♒︎lab" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta
+      name="description"
+      content="walk into the surf. turn the sun, disturb the water and run the tide backward."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="aquarius♒︎lab" />
+    <meta property="og:title" content="aquarius beach" />
+    <meta
+      property="og:description"
+      content="walk into the surf. turn the sun, disturb the water and run the tide backward."
+    />
+    <meta property="og:url" content="https://beach.aquariuslab.org/" />
+    <link rel="canonical" href="https://beach.aquariuslab.org/" />
+    <meta property="og:image" content="https://beach.aquariuslab.org/og/beach-8c7415921737.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:alt" content="low sun reflected in a breaking wave and wet sand." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="aquarius beach" />
+    <meta name="twitter:description" content="walk into the surf. turn the sun, disturb the water and run the tide backward." />
+    <meta name="twitter:image" content="https://beach.aquariuslab.org/og/beach-8c7415921737.png" />
+    <meta name="twitter:image:alt" content="low sun reflected in a breaking wave and wet sand." />
+    <title>aquarius beach</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/favicon.ico?v=3" sizes="48x48" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <main id="stage" data-computer-open="false">
+      <canvas
+        id="beach-viewport"
+        role="img"
+        aria-label="live beach. tap sand for a footprint, hold to build, drag to shape or move a pile. touch water for a splash. drag the sky or use two fingers to look around. slide the clock through time."
+      ></canvas>
+      <canvas
+        id="computer-viewport"
+        role="img"
+        aria-label="the 12-vessel aquarius computer, computing the beach. drag to orbit, scroll to zoom."
+        hidden
+      ></canvas>
+
+      <nav id="instrument-dock" role="toolbar" aria-label="instrument"></nav>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

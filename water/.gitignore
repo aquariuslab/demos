@@ -1,0 +1,7 @@
+node_modules/
+dist/
+native/*.o
+native/*.dSYM/
+native/test_water_compute
+native/test_water_compute_*
+.DS_Store

@@ -1,0 +1,20 @@
+{
+  "name": "aquarius-water",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Reversible glass, liquid and shard contact with 8,192 fluid parcels and up to 10^24 addressable hard rods.",
+  "scripts": {
+    "dev": "vite",
+    "rollout": "node scripts/rollout.mjs",
+    "retain": "node scripts/retain-assets.mjs",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4181",
+    "verify": "make -C native test-material && node tests/assets.mjs && node tests/aperture.mjs && node tests/shards.mjs && node tests/tumble.mjs && node tests/partition.mjs && node tests/flaws.mjs && node tests/bonds.mjs && node tests/flight.mjs && node tests/liquid.mjs && node tests/closure.mjs && node tests/film.mjs && node tests/table.mjs && node tests/spread.mjs && node tests/packing.mjs && node tests/density.mjs && node tests/exposure.mjs && node tests/medium.mjs && node tests/volume.mjs && node tests/slosh.mjs && node tests/pairs.mjs && node tests/sheets.mjs && node tests/rods.mjs && node tests/rest.mjs && node tests/contact.mjs && node tests/visit.mjs && node tests/strip.mjs && node tests/split.mjs && node tests/joins.mjs && node tests/width.mjs && node tests/moment.mjs && node tests/crossings.mjs && node tests/owners.mjs && node tests/band.mjs && node tests/evaluation.mjs && node tests/continuation.mjs && node tests/pivot.mjs && node tests/near.mjs && node tests/ticket.mjs && node tests/phase.mjs && node tests/material.mjs && node tests/mixed.mjs && node tests/trajectory.mjs && node tests/futures.mjs && node tests/trajectory-contact.mjs && node tests/substep.mjs && node tests/verify_real_water.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vite": "^7.3.0"
+  }
+}

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<script id="fluid-program" data-src="./@MACHINE@" data-worker="./@WORKER@">
+document.currentScript.dataset.needsSite = "true";
+</script>
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="aquarius fluid">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="application-name" content="aquarius♒︎lab">
+<meta name="color-scheme" content="dark">
+<title>aquarius fluid</title>
+<meta name="description" content="drag an obstacle through the waterfall and follow the current around it.">
+<link rel="canonical" href="https://fluid.aquariuslab.org/">
+<meta property="og:url" content="https://fluid.aquariuslab.org/">
+<meta property="og:title" content="aquarius fluid / aquarius♒︎lab">
+<meta property="og:description" content="drag an obstacle through the waterfall and follow the current around it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="aquarius fluid / aquarius♒︎lab">
+<meta name="twitter:description" content="drag an obstacle through the waterfall and follow the current around it.">
+<meta property="og:type" content="website">
+@PREVIEW@
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./favicon.ico?v=3" sizes="48x48">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3">
+<link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3">
+<script type="module" src="./@MAIN@"></script>
+<style>@CSS@</style>
+</head>
+<body>
+<main id="stage">
+<canvas id="fluid-viewport" role="img" aria-label="waterfall. drag a stone, tap a particle to follow it or use two fingers to turn and zoom."></canvas>
+<canvas id="computer-viewport" role="img" aria-label="twelve sections of the flow. drag to orbit." hidden></canvas>
+<div id="reading"></div>
+<div id="fluid-return" hidden></div>
+<nav id="instrument-dock" role="toolbar" aria-label="instrument"></nav>
+</main>
+</body>
+</html>

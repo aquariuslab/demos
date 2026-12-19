@@ -1,0 +1,8 @@
+name = "aquariuslab-beach"
+compatibility_date = "2026-12-16"
+routes = [
+  { pattern = "beach.aquariuslab.org", custom_domain = true }
+]
+
+[assets]
+directory = "./dist"

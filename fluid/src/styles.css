@@ -1,0 +1,249 @@
+:root {
+  color-scheme: dark;
+  --black: #000000;
+  --ink: rgba(236, 240, 245, 0.88);
+  --ink-quiet: rgba(236, 240, 245, 0.56);
+  --hairline: rgba(255, 255, 255, 0.1);
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --amber: #f0a85a;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --edge: 16px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* The hidden attribute always wins: a hidden canvas leaves layout, so its renderer idles. */
+[hidden] {
+  display: none !important;
+}
+
+/* Only the controls honour the safe-area insets. Keep the document's
+   painting surface in the page, including behind Safari's moving bars. */
+html, body {
+  width: 100%;
+  min-height: 100%;
+  overscroll-behavior: none;
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+html { background: #152432; }
+/* The actual canvas is normal document content. Safari can sample it
+   beneath its floating chrome without crossing a clipped parent layer. */
+#stage {
+  position: relative;
+  height: 100%;
+}
+/* An isolated source preview has no enclosing site surface. */
+body > #stage { height: 100vh; height: 100lvh; }
+#fluid-viewport, #computer-viewport {
+  position: absolute;
+  display: block;
+  outline: none;
+  touch-action: none;
+  cursor: grab;
+}
+#fluid-viewport { position: relative; width: 100%; height: 100%; }
+canvas:active { cursor: grabbing; }
+
+/* The live D12 lens never resizes the world or changes the point under
+   a finger. A slow or failed optical worker cannot open an empty panel. */
+#computer-viewport {
+  position: fixed;
+  --diameter: min(46vmin, max(111px, 100vw - 226px), 440px);
+  z-index: 2;
+  width: var(--diameter);
+  height: var(--diameter);
+  top: max(10px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+  clip-path: circle(50%);
+  filter: drop-shadow(0 3px 6px rgba(0,0,0,.45));
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+#computer-viewport[data-ready="true"] { opacity: 1; pointer-events: auto; }
+
+#instrument-dock {
+  position: fixed;
+  left: 50%;
+  bottom: max(14px, calc(env(safe-area-inset-bottom) + 8px));
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: rgba(8, 12, 18, .48);
+  -webkit-backdrop-filter: blur(18px) saturate(130%);
+  backdrop-filter: blur(18px) saturate(130%);
+  transition: opacity .2s ease;
+}
+
+.dock-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-quiet);
+  cursor: pointer;
+  outline: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    color 140ms ease,
+    background-color 140ms ease;
+}
+
+/* 24 x 24 viewBox drawn at 24 CSS px: the 1.25 px stroke stays literal. */
+.dock-btn svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+  overflow: visible;
+}
+
+@media (hover: hover) {
+  .dock-btn:hover {
+    color: var(--ink);
+    background: rgba(255, 255, 255, 0.06);
+  }
+}
+
+.dock-btn:active {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.dock-btn:focus-visible {
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--amber);
+}
+
+/* Toggles: one active language, an 8 x 2 px amber hairline tick under the glyph. */
+.dock-btn[aria-pressed="true"] {
+  color: var(--ink);
+}
+
+.dock-btn[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 8px;
+  height: 2px;
+  margin-left: -4px;
+  border-radius: 1px;
+  background: var(--amber);
+}
+
+/* Time: the arrow mirrors while running backward; the hands give way to bars while paused. */
+.dock-btn[data-action="time"] { touch-action: none; }
+
+.dock-btn .time-arc {
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+  transition: transform 180ms ease;
+}
+
+.dock-btn[data-action="time"][aria-pressed="true"] .time-arc {
+  transform: scaleX(-1);
+}
+
+.dock-btn .time-pause {
+  display: none;
+}
+
+.dock-btn[data-paused="true"] .time-pause {
+  display: inline;
+}
+
+.dock-btn[data-paused="true"] .time-hands {
+  display: none;
+}
+
+.dock-btn[data-paused="true"] .time-arc {
+  opacity: 0.45;
+}
+
+@media (max-width: 480px) {
+  :root {
+    --edge: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #computer-viewport,
+  .dock-btn,
+  .dock-btn .time-arc {
+    transition: none;
+  }
+}
+
+
+.dock-btn { color: rgba(255,255,255,.85); }
+#stage:has(canvas:active) #instrument-dock:not(:focus-within) { opacity: .26; }
+@media (prefers-reduced-motion: reduce) { #instrument-dock { transition: none; } }
+
+@font-face {
+  font-family: BudMax;
+  src: url("/fonts/budmax-058.woff2") format("woff2");
+  font-display: swap;
+}
+#reading, #fluid-gesture {
+  position: fixed;
+  z-index: 4;
+  top: max(16px, calc(env(safe-area-inset-top) + 9px));
+  left: max(16px, calc(env(safe-area-inset-left) + 10px));
+  color: rgba(255,255,255,.9);
+  font: clamp(12px, 3.55vw, 14px)/1.42 BudMax, ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .035em;
+  white-space: pre-line;
+  text-shadow: 0 1px 4px #000b, 0 0 9px #0006;
+  pointer-events: none;
+  user-select: none;
+}
+
+
+#fluid-gesture {
+  margin-top: calc(2.84 * clamp(12px, 3.55vw, 14px) + 3px);
+  font-size: clamp(11px,3.3vw,14px);
+  white-space: nowrap;
+}
+
+#fluid-return {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 1.5px solid #fffffff2;
+  box-shadow: 0 0 0 1px #1426308c, inset 0 0 0 1px #1426308c;
+}
+
+/* Keep the instrument inside the visible window, independent of the
+   full panel and of the current address-bar position. */
+#reading, #shore-gesture, #water-gesture, #fluid-gesture {
+  inset-inline-start: max(16px, calc(env(safe-area-inset-left) + 10px));
+  max-width: calc(100vw - max(32px, env(safe-area-inset-left) + env(safe-area-inset-right) + 20px));
+}
+#reading {overflow-wrap:anywhere}
+#stage:has(#computer-viewport[data-ready="true"]:not([hidden])) #reading {
+  max-width: calc(100vw - min(46vmin, max(111px, 100vw - 226px), 440px) - 36px);
+}
