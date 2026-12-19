@@ -172,13 +172,14 @@ export async function createAquariusRuntimeBus({
     const n5 = useN5Branch();
     hookHandles.rewind = rw;
     hookHandles.n5 = n5;
-    const cover = useSoftspace(coverPort, (s) => s);
+    const drawerOpen = useSoftspace(coverPort, (s) => Boolean(s.drawerOpen));
+    const paperCoord = useSoftspace(coverPort, (s) => `${s.paperPart}:${s.paperByte}`);
     return h(
       'main',
       {
         'data-softshell': 'aquarius',
-        'data-drawer': cover.drawerOpen ? 'open' : 'closed',
-        'data-paper': `${cover.paperPart}:${cover.paperByte}`,
+        'data-drawer': drawerOpen ? 'open' : 'closed',
+        'data-paper': paperCoord,
       },
       h(SurfaceSlot, { name: 'cover', port: coverPort, rect: { x: 2, y: 2, w: 16, h: 3, zLayer: 0 } }),
       h(SurfaceSlot, { name: 'water', port: worldPorts.water, rect: { x: 2, y: 2, w: 16, h: 3, zLayer: 1 } }),

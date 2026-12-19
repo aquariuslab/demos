@@ -103,7 +103,9 @@ export function encodeState64(value) {
   }
   if (typeof value === 'boolean') return value ? 1n : 0n;
   if (value === null || value === undefined) return 0n;
-  const s = typeof value === 'string' ? value : JSON.stringify(value) ?? '';
+  const s = typeof value === 'string'
+    ? value
+    : (JSON.stringify(value, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)) ?? '');
   const lo = BigInt(hash32(s));
   const hi = BigInt(hash32('ss:' + s + ':' + s.length));
   return (hi << 32n) | lo;
