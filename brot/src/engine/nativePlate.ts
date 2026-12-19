@@ -57,9 +57,13 @@ export class NativePlate {
   }
   get generation() { return this.revision; }
 
+  private onLostListener?: (e: Event) => void;
+  private onRestoredListener?: () => void;
+
   attach(surface: OpticalCanvas): this {
     this.surface = surface;
     const pending=surface.pendingOptics;
+    pending?.detachEarly?.();
     delete surface.pendingOptics;
     this.gl = openPlate(surface);
     if (!this.gl) {
@@ -67,16 +71,26 @@ export class NativePlate {
       if (!this.cpu) throw Error("No native display surface");
       this.unavailable=true;
     } else {
-      this.completion=this.gl.getExtension("KHR_parallel_shader_compile")?.COMPLETION_STATUS_KHR;
-      if (pending && this.gl===pending.gl) {
+      const earlyLost = !!pending?.earlyLost || this.gl.isContextLost?.() === true;
+      this.lost = earlyLost;
+      this.completion = earlyLost ? undefined : this.gl.getExtension("KHR_parallel_shader_compile")?.COMPLETION_STATUS_KHR;
+      if (!earlyLost && pending && pending.program && this.gl===pending.gl) {
         this.linking=pending.program;
         this.earlySource=pending.source;
       }
-      surface.addEventListener("webglcontextlost", e=>{e.preventDefault();this.lost=true;});
-      surface.addEventListener("webglcontextrestored", ()=>{
+      this.onLostListener = (e: Event) => {
+        e.preventDefault();
+        this.lost = true;
+        this.checkPending = false;
+      };
+      this.onRestoredListener = () => {
         this.textures=[];this.layout=[];this.program=null;this.linking=null;this.upload=null;this.transfer=null;
+        this.orbitEpoch=-1;this.unavailable=false;this.checkPending=false;
+        this.completion=this.gl?.getExtension("KHR_parallel_shader_compile")?.COMPLETION_STATUS_KHR;
         this.lost=false;this.copied=-1;this.exposed=true;this.revision++;
-      });
+      };
+      surface.addEventListener?.("webglcontextlost", this.onLostListener);
+      surface.addEventListener?.("webglcontextrestored", this.onRestoredListener);
     }
     return this;
   }
@@ -188,10 +202,14 @@ void main(){
     const {width:w,height:h}=this.surface;
     if(w+this.ox>fullW || h+this.oy>fullH)return false;
     if (this.unavailable || this.lost) return false;
+    const gl = this.gl;
+    if (!gl || gl.isContextLost?.()) {
+      if (gl?.isContextLost?.()) this.lost = true;
+      return false;
+    }
     try {
       if (!this.program) this.init(ex);
-      const gl = this.gl!;
-      if (gl.isContextLost()) return false;
+      if (gl.isContextLost?.()) { this.lost = true; return false; }
       if(gl.drawingBufferWidth!==w || gl.drawingBufferHeight!==h) throw Error("native raster unavailable");
       gl.viewport(0,0,w,h);
       gl.uniform2f(this.origin,this.ox,fullH-this.oy-h);
@@ -271,6 +289,12 @@ void main(){
   }
 
   dispose(): void {
+    if (this.surface && this.onLostListener) {
+      this.surface.removeEventListener?.("webglcontextlost", this.onLostListener);
+    }
+    if (this.surface && this.onRestoredListener) {
+      this.surface.removeEventListener?.("webglcontextrestored", this.onRestoredListener);
+    }
     for(const t of this.textures)this.gl?.deleteTexture(t);
     if(this.program)this.gl?.deleteProgram(this.program);
     if(this.linking)this.gl?.deleteProgram(this.linking);

@@ -114,3 +114,49 @@ export function recoverSeed(re:bigint,im:bigint,prefix:number,trim:bigint){
  const p=refine(re,im,prefix,2n<<trim,local)
  if(p)return locate(p.re,p.im)
 }
+
+// Dynamic-precision two-cycle root refinement for child dyadic charts beyond Q=864.
+// Uses Q = BigInt(qBits + 128) so Newton continuation has zero fixed-window ceiling.
+export function refineDynamicCycle(
+  reQ: bigint,
+  imQ: bigint,
+  qBits: number,
+  prefix: number,
+): { re: bigint; im: bigint; qBits: number; prefix: number } | undefined {
+  if (prefix < 4 || qBits < 736) return undefined;
+  const g = 128n;
+  const Qd = BigInt(qBits) + g;
+  const qm1 = Qd - 1n;
+  const oneD = 1n << Qd;
+  const fourD = 4n * oneD * oneD;
+  let re = reQ << g;
+  let im = imQ << g;
+  for (let step = 0; step < 16; step++) {
+    let x = 0n, y = 0n, d = 0n, e = 0n;
+    let ok = true;
+    for (let k = 1; k <= prefix; k++) {
+      const nx = re + ((x * x - y * y) >> Qd);
+      const ny = im + ((x * y) >> qm1);
+      const nd = oneD + ((x * d - y * e) >> qm1);
+      const ne = (x * e + y * d) >> qm1;
+      x = nx; y = ny; d = nd; e = ne;
+      if (x * x + y * y > fourD) { ok = false; break; }
+    }
+    if (!ok) return undefined;
+    const u = re + x + oneD + ((x * x - y * y) >> Qd);
+    const v = im + y + ((x * y) >> qm1);
+    const r = d + oneD + ((x * d - y * e) >> qm1);
+    const s = e + ((x * e + y * d) >> qm1);
+    const m = r * r + s * s;
+    if (m === 0n) return undefined;
+    const cx = ((u * r + v * s) << Qd) / m;
+    const cy = ((v * r - u * s) << Qd) / m;
+    re -= cx;
+    im -= cy;
+    if (abs(cx) + abs(cy) <= 16n) {
+      const half = 1n << (g - 1n);
+      return { re: (re + half) >> g, im: (im + half) >> g, qBits, prefix };
+    }
+  }
+  return undefined;
+}

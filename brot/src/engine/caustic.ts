@@ -1,5 +1,11 @@
 import {shift} from "./returnMap";
 import {FRAC_BITS} from "./landmarks";
+import {
+  exactFromChart,
+  solveDyadicFilamentSheets,
+  type DyadicChartDescriptor,
+  type DyadicFilamentSeed,
+} from "./dyadicChart";
 
 // Critical orbit, its first derivative and half its second derivative.
 // d_k=0 gives a stationary image, not an escape boundary in c-space.
@@ -155,31 +161,94 @@ export function holdDensity(re:bigint,im:bigint,pitch:number){
   return {re:p.re,im:im<0n?-p.im:p.im};
 }
 
+let filamentCache: { key: string; sheets: DyadicFilamentSeed[] } | null = null;
+
+export function getCachedFilamentSheets(): readonly DyadicFilamentSeed[] {
+  return filamentCache?.sheets ?? [];
+}
+
 // A local proposal starts within two scaled radii of the stationary
 // parameter and moves at most 1.6 sqrt(-2 log(1e-12)) radii. Enclose
 // sixteen. The cubic remainder must stay below 1e-7 physical pixels.
 // The two spare Julia slots carry the projected value and the unused
 // escape-reference slots carry the jet, scale and verified escape.
-export function densityOrbit(u:Float64Array,re:bigint,im:bigint){
+// Beyond single-chart stationary rays (or on any child dyadic chart past 10^210..10^1000+),
+// bind directly to BigInt-solved boundary-filament importance sheets (u[22]=2).
+export function densityOrbit(
+  u: Float64Array,
+  re: bigint,
+  im: bigint,
+  dyadicChart?: DyadicChartDescriptor,
+  filamentOut?: Float64Array,
+) {
   u[26]=0;
   if(u[6]<12)return;
-  const p=local(re,im);
-  if(!p)return;
-  const lift=densityShift(u[6]);
-  // Keep the true pixel exponent in slot 16. In this chart a regular
-  // parameter displacement has exponent -lift and a stationary
-  // displacement has exponent -lift/2, so both project into this disk.
-  const pixel=u[15]*2**(u[16]+lift);
-  const x=number(p.re-re)/pixel,y=number((im<0n?-p.im:p.im)-im)/pixel;
-  if(lift){
-    u[26]=lift;u[10]=x;u[11]=y;
-    u[17]=0;u[22]=0;
+  const hasDyadic = !!dyadicChart && dyadicChart.depth > 0;
+  if (!hasDyadic) {
+    const p=local(re,im);
+    if(p){
+      const lift=densityShift(u[6]);
+      // Keep the true pixel exponent in slot 16. In this chart a regular
+      // parameter displacement has exponent -lift and a stationary
+      // displacement has exponent -lift/2, so both project into this disk.
+      const pixel=u[15]*2**(u[16]+lift);
+      const x=number(p.re-re)/pixel,y=number((im<0n?-p.im:p.im)-im)/pixel;
+      if(lift){
+        u[26]=lift;u[10]=x;u[11]=y;
+        u[17]=0;u[22]=0;
+      }
+      if(Math.abs(x)<=u[3]*.5-2&&Math.abs(y)<=u[2]*.5-2){
+        const half=Math.hypot(u[2],u[3])*.5,mag=Math.hypot(p.ar,p.ai);
+        const width=Math.sqrt(half*pixel/mag),r=16*width;
+        if(r<p.safe && (p.third*r*r/pixel)*r<=1e-7){
+          u[10]=x;u[11]=y;u[17]=p.escape;
+          u[18]=half*p.ar/mag;u[19]=(im<0n?-1:1)*half*p.ai/mag;
+          u[20]=width;u[21]=p.k;u[22]=1;
+          return;
+        }
+      }
+      if (lift) return;
+    }
   }
-  if(Math.abs(x)>u[3]*.5-2||Math.abs(y)>u[2]*.5-2)return;
-  const half=Math.hypot(u[2],u[3])*.5,mag=Math.hypot(p.ar,p.ai);
-  const width=Math.sqrt(half*pixel/mag),r=16*width;
-  if(r>=p.safe || (p.third*r*r/pixel)*r>1e-7)return;
-  u[10]=x;u[11]=y;u[17]=p.escape;
-  u[18]=half*p.ar/mag;u[19]=(im<0n?-1:1)*half*p.ai/mag;
-  u[20]=width;u[21]=p.k;u[22]=1;
+
+  // Generalized arbitrary-depth boundary-filament importance sampling (u[22] = 2)
+  if (!filamentOut || (!hasDyadic && u[6] <= densityOnset)) return;
+  const exact = hasDyadic
+    ? exactFromChart(dyadicChart!, re, im)
+    : { re, im, qBits: FRAC_BITS };
+  const cacheKey = `${exact.qBits}:${exact.re.toString(16)}:${exact.im.toString(16)}`;
+  let sheets: DyadicFilamentSeed[];
+  if (filamentCache && filamentCache.key === cacheKey) {
+    sheets = filamentCache.sheets;
+  } else {
+    sheets = solveDyadicFilamentSheets(exact.re, exact.im, exact.qBits, 4, 45, 2400);
+    filamentCache = { key: cacheKey, sheets };
+  }
+  if (sheets.length === 0) return;
+
+  // Lift exponent so pscale = mant * 2^(exp + lift) stays around 2^-20 (zero double underflow past 10^1000)
+  const lift = Math.max(0, -20 - Math.trunc(u[16]));
+  const halfPx = Math.hypot(u[2], u[3]) * 0.5;
+  u[26] = lift;
+  u[20] = halfPx;
+  u[21] = sheets.length;
+  u[22] = 2;
+  u[17] = sheets[0].escapeIter;
+  filamentOut.fill(0);
+  for (let i = 0; i < sheets.length && i < 8; i++) {
+    const s = sheets[i];
+    const lm = Math.hypot(s.jacRe, s.jacIm) || 1;
+    const off = i * 8;
+    // Slight deterministic sub-viewport stagger across distinct solved sheets so intersecting arcs separate cleanly
+    const ang = (i * 2.399963229728653) % (Math.PI * 2);
+    const radPx = i === 0 ? 0 : Math.min(u[2], u[3]) * 0.12 * (0.4 + 0.2 * i);
+    filamentOut[off + 0] = Math.cos(ang) * radPx;
+    filamentOut[off + 1] = Math.sin(ang) * radPx;
+    filamentOut[off + 2] = s.jacRe / lm;
+    filamentOut[off + 3] = s.jacIm / lm;
+    filamentOut[off + 4] = s.curvRe;
+    filamentOut[off + 5] = s.curvIm;
+    filamentOut[off + 6] = s.escapeIter;
+    filamentOut[off + 7] = 1.0 / (1.0 + 0.15 * i);
+  }
 }

@@ -1,6 +1,19 @@
-import {powerMap,powerKind,powerLens} from "./powerMap";
+import {powerMap,isShipPowerKind,powerLens} from "./powerMap";
 import {densityOrigin,densityOnset,densityOrbit} from "./caustic";
 import {carryOrder,isChild,returnMap,coordinate,onset,shift,origin,chart,opticalOrigin} from "./returnMap";
+import {
+  PASS_H_PAGE_LEN,
+  chartsEqual,
+  doubleExpToBigIntQ,
+  emptyChart,
+  exactFromChart,
+  exactToDecimalString,
+  exactToDouble,
+  regeneratePassHPage,
+  streamPassHReferenceOrbit,
+  type DyadicChartDescriptor,
+  type PassHCheckpoint,
+} from "./dyadicChart";
 // Build the high-precision reference once per view, then submit the native optical pass.
 // SIMD workers handle CPU fallback and the two Metropolis families.
 
@@ -53,6 +66,7 @@ export interface BrotFrameInput {
   readonly metroSeedBase: number;
   readonly isInteractive: boolean;
   readonly isAnimating?: boolean;
+  readonly dyadicChart?: DyadicChartDescriptor;
 }
 
 export interface BrotWasmExports extends PlateMachine {
@@ -102,6 +116,17 @@ export interface BrotWasmExports extends PlateMachine {
   br_visit_span(base:number,reg:number,count:number): number;
   ss_v12_transition(inverse: number): number;
   ss_v12_reference(family: number, maxIter: number): number;
+  ss_brot_ingest_ref_page(family: number, pageIdx: number, pageLen: number, isFinal: number): number;
+  ss_brot_load_dyn_page(pageIdx: number, pageLen: number): number;
+  ss_brot_missed_page(): number;
+  ss_brot_total_ref_len(): number;
+  ss_brot_sync_paged_meta(totalLen: number, dynPage: number, tailPage: number, pageBlaCnt: number, blaMode: number): void;
+  br_visit_chart_ptr(): number;
+  br_visit_chart_next_ptr(): number;
+  br_visit_chart_len(): number;
+  br_visit_chart_load(srcPtr: number, len: number): number;
+  br_visit_need_chart(base: number, nextLen: number): number;
+  br_visit_commit_chart(base: number, reg: number, capacity: number, nextLen: number): number;
   ss_brot_prepare_scene(): void;
   ss_brot_render_rows(y0: number, y1: number, rgbaPtr: number): number;
   ss_brot_last_glitch_rebases(): number;
@@ -296,7 +321,7 @@ export class SoftspaceBrotPool {
   }
 
   // Reference orbit & BLA state telemetry
-  private refCacheKey: readonly [number,bigint,bigint,number,number,number] | null = null;
+  private refCacheKey: readonly [number,bigint,bigint,number,number,number,number] | null = null;
   private refEpoch = 0;
   private refEscaped = false;
   private refOrbitLenVal = 0;
@@ -304,6 +329,17 @@ export class SoftspaceBrotPool {
   private blaLevelsVal = 0;
   private lastGlitchRebasesVal = 0;
   private activeGlitchRebases = 0;
+  private readonly filamentSheets = new Float64Array(64);
+  private pagedMeta = { totalLen: 0, dynPage: -1, tailPage: -1, pageBlaCnt: 0, blaMode: 0 };
+  private passHState: {
+    family: FractalFamilyId;
+    power: number;
+    qWork: number;
+    crWork: bigint;
+    ciWork: bigint;
+    totalLen: number;
+    checkpoints: Map<number, PassHCheckpoint>;
+  } | null = null;
 
   // Offscreen double-buffered plate canvas
   private presentCanvas: HTMLCanvasElement | null = null;
@@ -374,7 +410,7 @@ export class SoftspaceBrotPool {
   // Progressive dirtyMask / sceneGen tracking
   private lastContentKey: {generation:number; w:number; h:number; pose:BrotFrameInput} | null = null;
   private lastUniformHash = 0;
-  private lastRefSentKey: readonly [number,bigint,bigint,number,number,number] | null = null;
+  private lastRefSentKey: readonly [number,bigint,bigint,number,number,number,number] | null = null;
   private lastRefSentEpoch = -1;
   private sceneGen = 0;
   private lastDispatchedW = 0;
@@ -734,22 +770,26 @@ export class SoftspaceBrotPool {
     const palIdx = paletteIndexOf(input.palette);
     const usePert = this.shouldUsePerturbation(input.family, input.log10Zoom);
     const baseHalfH = computeBaseHalfHeight(input.family, input.cssWidth, input.cssHeight);
+    const chartDesc = input.dyadicChart ?? emptyChart();
+    const hasDyadic = chartDesc.depth > 0;
     const ps = computePixelScaleExp(input.family, input.cssWidth, input.cssHeight, rh, input.log10Zoom,
-      (isMetropolisFamily(input.family)&&input.log10Zoom>densityOnset)||(powerKind(input.family)&&input.log10Zoom>onset)?this.mainEx?.br_visit_fraction:undefined);
-    const base=input.family==="mandelbrot" ? opticalOrigin(input.centerReQ,input.centerImQ,input.log10Zoom) : undefined;
-    const tail=powerLens(input.family,input.log10Zoom,input.centerReQ,input.centerImQ);
-    const nested=!!base;
-    const re=base?.re??tail?.re??input.centerReQ, im=base?.im??tail?.im??input.centerImQ;
+      (!hasDyadic && ((isMetropolisFamily(input.family)&&input.log10Zoom>densityOnset)||(isShipPowerKind(input.family)&&input.log10Zoom>onset)))?this.mainEx?.br_visit_fraction:undefined);
+    const base = !hasDyadic && input.family==="mandelbrot" ? opticalOrigin(input.centerReQ,input.centerImQ,input.log10Zoom) : undefined;
+    const tail = !hasDyadic ? powerLens(input.family,input.log10Zoom,input.centerReQ,input.centerImQ) : undefined;
+    const nested = !!base;
+    const re = base?.re ?? tail?.re ?? input.centerReQ;
+    const im = base?.im ?? tail?.im ?? input.centerImQ;
+    const exactCenter = hasDyadic ? exactFromChart(chartDesc, input.centerReQ, input.centerImQ) : null;
 
     u[U_FAMILY] = famIdx;
     u[U_PALETTE] = palIdx;
     u[U_WIDTH] = rw;
     u[U_HEIGHT] = rh;
-    u[U_CENTER_RE] = q736ToDouble(input.centerReQ);
-    u[U_CENTER_IM] = q736ToDouble(input.centerImQ);
+    u[U_CENTER_RE] = exactCenter ? exactToDouble(exactCenter.re, exactCenter.qBits) : q736ToDouble(input.centerReQ);
+    u[U_CENTER_IM] = exactCenter ? exactToDouble(exactCenter.im, exactCenter.qBits) : q736ToDouble(input.centerImQ);
     u[U_LOG10_ZOOM] = input.log10Zoom;
     u[U_HALF_H_BASE] = baseHalfH;
-    u[U_MAX_ITER] = Math.min(100_000, Math.max(32, Math.round(input.maxIter)));
+    u[U_MAX_ITER] = Math.max(32, Math.round(input.maxIter));
     u[U_USE_PERTURB] = usePert ? 1 : 0;
     u[U_JULIA_RE] = input.juliaRe;
     u[U_JULIA_IM] = input.juliaIm;
@@ -772,12 +812,15 @@ export class SoftspaceBrotPool {
       // When the real axis is in view, its signed pixel displacement
       // sets the conjugate position and decides whether pairing is legal.
       // Keep the leading 53 significant bits even below 2^-53.
-      if(Math.abs(u[U_CENTER_IM])<=.5*rw*ps.mant*2**ps.exp)
+      if(!hasDyadic && Math.abs(u[U_CENTER_IM])<=.5*rw*ps.mant*2**ps.exp)
         u[U_CENTER_IM]=Number(input.centerImQ)*2**-FRAC_BITS;
       const words=new Uint32Array(u.buffer,u.byteOffset+39*8,2*BIG_WORDS);
-      densityOrbit(u,input.centerReQ,input.centerImQ);
+      densityOrbit(u,input.centerReQ,input.centerImQ,chartDesc,this.filamentSheets);
       q736ToWords(input.centerReQ,words,0);
       q736ToWords(input.centerImQ,words,BIG_WORDS);
+      if (u[22] === 2 && this.mainEx) {
+        new Float64Array(this.mainEx.memory.buffer, this.mainEx.ss_brot_ref_orbit_ptr(), 64).set(this.filamentSheets);
+      }
     }
     if(nested)returnMap(u,input.centerReQ,input.centerImQ);
     if(tail)carryOrder(u,powerMap(u,tail,input.centerReQ,input.centerImQ,shift(input.log10Zoom)));
@@ -792,36 +835,95 @@ export class SoftspaceBrotPool {
       const julia=input.family==="julia";
       const bound=tail?-705:nested?-704:julia?0:8*Math.ceil(dcLog2/8);
       const jr=julia?input.juliaRe:(input.family==="multibrot"||input.family==="newton")?input.power:0, ji=julia?input.juliaIm:+input.novaFlag;
+      const exactRef = hasDyadic ? exactFromChart(chartDesc, re, im) : { re, im, qBits: FRAC_BITS };
       const prior=this.refCacheKey;
-      const key=prior && prior[0]===famIdx && prior[1]===re &&
-        prior[2]===im && prior[3]===bound && prior[4]===jr && prior[5]===ji ? prior :
-        [famIdx,re,im,bound,jr,ji] as const;
+      const key=prior && prior[0]===famIdx && prior[1]===exactRef.re &&
+        prior[2]===exactRef.im && prior[3]===bound && prior[4]===jr && prior[5]===ji && prior[6]===exactRef.qBits ? prior :
+        [famIdx,exactRef.re,exactRef.im,bound,jr,ji,exactRef.qBits] as const;
       const tangent=input.family==="burning_ship" || input.family==="multibrot" || input.family==="tricorn";
       const bridge=tail&&u[49]?tail.path?.orbit:nested && isChild(base) && u[63]>2 ? base.head.orbit : undefined;
-      const needed=tail?(bridge?bridge.length/4:1):nested?(bridge?bridge.length/4:9):Math.min(REF_MAX_LEN*(tangent && this.optics.available?2:1),u[U_MAX_ITER]);
+      const nativeMax = REF_MAX_LEN * (tangent && this.optics.available ? 2 : 1);
+      const usePassH = !tail && !nested && (hasDyadic || u[U_MAX_ITER] > nativeMax);
+      const needed = tail ? (bridge ? bridge.length / 4 : 1)
+        : nested ? (bridge ? bridge.length / 4 : 9)
+        : (usePassH ? u[U_MAX_ITER] : Math.min(nativeMax, u[U_MAX_ITER]));
       // A rewind can restore a lower iteration limit inside the same
       // octave. A longer reference must not start that frame past its limit.
       if (key !== this.refCacheKey || needed < this.refOrbitLenVal ||
           (!this.refEscaped && needed > this.refOrbitLenVal)) {
         u[U_DC_BOUND_MANT]=1;
         u[U_DC_BOUND_EXP]=bound;
-        const source=base && isChild(base) ? base.core : undefined;
-        q736ToWords(source?.re??re, this.centerReWords, 0);
-        q736ToWords(source?.im??im, this.centerImWords, 0);
         const mem = this.mainEx.memory.buffer;
         new Float64Array(mem, this.mainEx.ss_brot_uniforms_ptr(), UNIFORM_SLOTS).set(u);
-        new Uint32Array(mem, this.mainEx.ss_brot_center_re_ptr(), BIG_WORDS).set(this.centerReWords);
-        new Uint32Array(mem, this.mainEx.ss_brot_center_im_ptr(), BIG_WORDS).set(this.centerImWords);
+        const refLimit = needed;
+        if (usePassH) {
+          const ex = this.mainEx;
+          const stageSlotOff = 6 * PASS_H_PAGE_LEN * 2;
+          const streamRes = streamPassHReferenceOrbit(
+            {
+              family: input.family,
+              exactRe: exactRef.re,
+              exactIm: exactRef.im,
+              qBits: exactRef.qBits,
+              maxIter: refLimit,
+              juliaRe: input.juliaRe,
+              juliaIm: input.juliaIm,
+              power: input.power,
+              novaFlag: input.novaFlag,
+            },
+            (pageIdx, pageLen, isFinal, pageBuf) => {
+              const dst = new Float64Array(ex.memory.buffer, ex.ss_brot_ref_orbit_ptr() + stageSlotOff * 8, pageLen * 2);
+              dst.set(pageBuf.subarray(0, pageLen * 2));
+              ex.ss_brot_ingest_ref_page(famIdx, pageIdx, pageLen, isFinal ? 1 : 0);
+            },
+          );
+          this.passHState = {
+            family: input.family,
+            power: input.power,
+            qWork: streamRes.qWork,
+            crWork: streamRes.crWork,
+            ciWork: streamRes.ciWork,
+            totalLen: streamRes.totalLen,
+            checkpoints: streamRes.checkpoints,
+          };
+          this.refOrbitLenVal = streamRes.totalLen;
+          const isReal = input.family === "burning_ship" || input.family === "tricorn";
+          const paged = streamRes.totalLen > REF_MAX_LEN;
+          const maxPages = isReal ? 256 : 512;
+          this.pagedMeta = {
+            totalLen: streamRes.totalLen,
+            dynPage: paged ? -1 : (streamRes.pageCount > 6 ? 6 : -1),
+            tailPage: streamRes.pageCount > 7 ? streamRes.pageCount - 1 : -1,
+            pageBlaCnt: paged ? Math.min(maxPages, Math.floor(streamRes.totalLen / PASS_H_PAGE_LEN)) : 0,
+            blaMode: isReal ? 2 : 1,
+          };
+          this.refEscaped = streamRes.escaped;
+        } else {
+          this.passHState = null;
+          const source=base && isChild(base) ? base.core : undefined;
+          q736ToWords(source?.re??re, this.centerReWords, 0);
+          q736ToWords(source?.im??im, this.centerImWords, 0);
+          new Uint32Array(mem, this.mainEx.ss_brot_center_re_ptr(), BIG_WORDS).set(this.centerReWords);
+          new Uint32Array(mem, this.mainEx.ss_brot_center_im_ptr(), BIG_WORDS).set(this.centerImWords);
 
-        if(bridge)new Float64Array(mem,this.mainEx.ss_brot_ref_orbit_ptr(),bridge.length).set(bridge);
-        const refLimit=needed;
-        this.refOrbitLenVal = input.family==="newton"
-          ? this.mainEx.br_rational(rationalOrbit(new Float64Array(mem,this.mainEx.ss_brot_ref_orbit_ptr(),refLimit*2),re,im,input.power,input.novaFlag))
-          : this.mainEx.ss_v12_reference(famIdx, refLimit) >>> 0;
+          if(bridge)new Float64Array(mem,this.mainEx.ss_brot_ref_orbit_ptr(),bridge.length).set(bridge);
+          this.refOrbitLenVal = input.family==="newton"
+            ? this.mainEx.br_rational(rationalOrbit(new Float64Array(mem,this.mainEx.ss_brot_ref_orbit_ptr(),refLimit*2),re,im,input.power,input.novaFlag))
+            : this.mainEx.ss_v12_reference(famIdx, refLimit) >>> 0;
+          this.refEscaped=this.refOrbitLenVal<refLimit;
+          const freshBla = new Float64Array(this.mainEx.memory.buffer, this.mainEx.ss_brot_uniforms_ptr(), UNIFORM_SLOTS)[U_BLA_NODES];
+          const isReal = input.family === "burning_ship" || input.family === "tricorn";
+          this.pagedMeta = {
+            totalLen: this.refOrbitLenVal,
+            dynPage: -1,
+            tailPage: -1,
+            pageBlaCnt: 0,
+            blaMode: freshBla > 0.5 ? (isReal ? 2 : 1) : 0,
+          };
+        }
         const freshU = new Float64Array(this.mainEx.memory.buffer, this.mainEx.ss_brot_uniforms_ptr(), UNIFORM_SLOTS);
         this.blaNodesVal = Math.round(freshU[U_BLA_NODES]);
         this.blaLevelsVal = Math.round(freshU[U_BLA_LEVELS]);
-        this.refEscaped=this.refOrbitLenVal<refLimit;
         this.refEpoch++;
         this.refCacheKey = key;
         refChanged = true;
@@ -831,12 +933,33 @@ export class SoftspaceBrotPool {
       u[U_BLA_LEVELS] = this.blaLevelsVal;
     } else if (!usePert) {
       this.refCacheKey=null;
+      this.passHState=null;
       this.refOrbitLenVal = 0;
       this.blaNodesVal = 0;
       this.blaLevelsVal = 0;
+      this.pagedMeta = { totalLen: 0, dynPage: -1, tailPage: -1, pageBlaCnt: 0, blaMode: 0 };
     }
 
     return { refChanged };
+  }
+
+  private servicePageMiss(): boolean {
+    const ex = this.mainEx;
+    const st = this.passHState;
+    if (!ex || !st) return false;
+    const pg = ex.ss_brot_missed_page();
+    if (pg < 0) return false;
+    const cp = st.checkpoints.get(pg);
+    if (!cp) return false;
+    const maxSteps = Math.min(PASS_H_PAGE_LEN, st.totalLen - pg * PASS_H_PAGE_LEN);
+    if (maxSteps <= 0) return false;
+    const slotOff = 6 * PASS_H_PAGE_LEN * 2;
+    const dst = new Float64Array(ex.memory.buffer, ex.ss_brot_ref_orbit_ptr() + slotOff * 8, maxSteps * 2);
+    const len = regeneratePassHPage(st.family, st.power, st.qWork, st.crWork, st.ciWork, cp.zr, cp.zi, maxSteps, dst);
+    if (len <= 0) return false;
+    ex.ss_brot_load_dyn_page(pg, len);
+    this.pagedMeta.dynPage = pg;
+    return true;
   }
 
   /** Exact synchronous per-pixel probe matching WASM perturbation+BLA+rebasing math to the exact device pixel. */
@@ -846,7 +969,10 @@ export class SoftspaceBrotPool {
     // steer towards. Preserve the exact selected orbit window in that case.
     if(!ex || isMetropolisFamily(input.family))return null;
     const {nativeW:w,nativeH:h}=this.computeTargetDims(input.cssWidth,input.cssHeight,input.dpr,2);
-    this.packUniformsAndRef(w,h,input);
+    const aimInput = (input.dyadicChart && input.dyadicChart.depth > 0)
+      ? { ...input, maxIter: Math.min(input.maxIter, 2048) }
+      : input;
+    this.packUniformsAndRef(w,h,aimInput);
     new Float64Array(ex.memory.buffer,ex.ss_brot_uniforms_ptr(),UNIFORM_SLOTS).set(this.uniforms);
     const sy=input.family==="burning_ship"?-1:1;
     if(!ex.br_aim((nx-.5)*w,(.5-ny)*h*sy))return null;
@@ -861,24 +987,36 @@ export class SoftspaceBrotPool {
     const px = Math.min(W - 1, Math.max(0, Math.floor(cx * W)));
     const py = Math.min(H - 1, Math.max(0, Math.floor(cy * H)));
 
+    const chartDesc = input.dyadicChart ?? emptyChart();
+    const hasDyadic = chartDesc.depth > 0;
     const ps = computePixelScaleExp(input.family, input.cssWidth, input.cssHeight, H, input.log10Zoom,
-      (isMetropolisFamily(input.family)&&input.log10Zoom>densityOnset)||(powerKind(input.family)&&input.log10Zoom>onset)?this.mainEx?.br_visit_fraction:undefined);
+      (!hasDyadic && ((isMetropolisFamily(input.family)&&input.log10Zoom>densityOnset)||(isShipPowerKind(input.family)&&input.log10Zoom>onset)))?this.mainEx?.br_visit_fraction:undefined);
     const dxPx = px + 0.5 - 0.5 * W;
     const dyPx = input.family === "burning_ship" ? py + 0.5 - 0.5 * H : 0.5 * H - (py + 0.5);
 
     const density=isMetropolisFamily(input.family);
-    const critical=density && input.log10Zoom>densityOnset ? densityOrigin(input.centerReQ,input.centerImQ):undefined;
-    const tail=powerLens(input.family,input.log10Zoom,input.centerReQ,input.centerImQ);
-    const nested=!!tail||!!critical || (input.family==="mandelbrot" && chart(input.centerReQ,input.centerImQ,input.log10Zoom));
-    const exp=ps.exp+(nested?shift(input.log10Zoom):0);
-    const dcReQ=doubleExpToQ736((density?-dyPx:dxPx)*ps.mant,exp);
-    const dcImQ=doubleExpToQ736((density?dxPx:dyPx)*ps.mant,exp);
-    const cReQ = input.centerReQ + dcReQ;
-    const cImQ = input.centerImQ + dcImQ;
     const fracDigits = Math.max(45, Math.ceil(Math.max(0, input.log10Zoom)) + 28);
-    const base=tail??critical??(nested?origin(input.centerReQ,input.centerImQ):undefined);
-    const re = coordinate(true,cReQ,input.log10Zoom,fracDigits,nested,base?.re);
-    const im = coordinate(false,cImQ,input.log10Zoom,fracDigits,nested,base?.im);
+    let re: string;
+    let im: string;
+    if (hasDyadic) {
+      const exact = exactFromChart(chartDesc, input.centerReQ, input.centerImQ);
+      const dcRe = doubleExpToBigIntQ((density ? -dyPx : dxPx) * ps.mant, ps.exp, exact.qBits);
+      const dcIm = doubleExpToBigIntQ((density ? dxPx : dyPx) * ps.mant, ps.exp, exact.qBits);
+      re = exactToDecimalString(exact.re + dcRe, exact.qBits, fracDigits);
+      im = exactToDecimalString(exact.im + dcIm, exact.qBits, fracDigits);
+    } else {
+      const critical=density && input.log10Zoom>densityOnset ? densityOrigin(input.centerReQ,input.centerImQ):undefined;
+      const tail=powerLens(input.family,input.log10Zoom,input.centerReQ,input.centerImQ);
+      const nested=!!tail||!!critical || (input.family==="mandelbrot" && chart(input.centerReQ,input.centerImQ,input.log10Zoom));
+      const exp=ps.exp+(nested?shift(input.log10Zoom):0);
+      const dcReQ=doubleExpToQ736((density?-dyPx:dxPx)*ps.mant,exp);
+      const dcImQ=doubleExpToQ736((density?dxPx:dyPx)*ps.mant,exp);
+      const cReQ = input.centerReQ + dcReQ;
+      const cImQ = input.centerImQ + dcImQ;
+      const base=tail??critical??(nested?origin(input.centerReQ,input.centerImQ):undefined);
+      re = coordinate(true,cReQ,input.log10Zoom,fracDigits,nested,base?.re);
+      im = coordinate(false,cImQ,input.log10Zoom,fracDigits,nested,base?.im);
+    }
 
     if (!this.mainEx) {
       return { re, im, iter: 0, escaped: false, smooth: 0 };
@@ -888,7 +1026,10 @@ export class SoftspaceBrotPool {
     const mem = this.mainEx.memory.buffer;
     new Float64Array(mem, this.mainEx.ss_brot_uniforms_ptr(), UNIFORM_SLOTS).set(this.uniforms);
     this.mainEx.ss_brot_prepare_scene();
-    this.mainEx.ss_brot_probe_pixel(px, py);
+    for (let tries = 0; tries < 64; tries++) {
+      this.mainEx.ss_brot_probe_pixel(px, py);
+      if (!this.servicePageMiss()) break;
+    }
     const out = new Float64Array(this.mainEx.memory.buffer, this.mainEx.ss_brot_probe_out_ptr(), 8);
     return {
       re,
@@ -1120,7 +1261,7 @@ export class SoftspaceBrotPool {
             : {scene:this.sceneGen,stage:settled?2:1,settled};
         },
         failure:e=>{this.failed=true;console.error("Brot observation failed",e)}
-      },heads);
+      },heads,this.uniforms[22]===2?this.filamentSheets.slice():undefined);
       this.fold.project(this.x,this.y,this.width||nativeW,this.height||nativeH);
       this.fold.start();
       return;
@@ -1141,6 +1282,7 @@ export class SoftspaceBrotPool {
         height: nativeH,
         band: spec.band,
         uniforms: uCopy,
+        filamentSheets: this.uniforms[22] === 2 ? this.filamentSheets.slice() : undefined,
       });
     }
 
@@ -1271,8 +1413,11 @@ export class SoftspaceBrotPool {
     }
     if(useLanes)this.consumePlate(ctx,rw,rh,input);
     if (isMetropolisFamily(input.family)) {
+      const dc = input.dyadicChart ?? emptyChart();
       const geoKey = [
         input.family,
+        dc.depth,
+        dc.dyadicExp,
         input.centerReQ,
         input.centerImQ,
         input.log10Zoom,
@@ -1339,6 +1484,7 @@ export class SoftspaceBrotPool {
       p.cssWidth===input.cssWidth && p.cssHeight===input.cssHeight &&
       p.family===input.family && p.palette===input.palette &&
       p.centerReQ===input.centerReQ && p.centerImQ===input.centerImQ &&
+      chartsEqual(p.dyadicChart ?? emptyChart(), input.dyadicChart ?? emptyChart()) &&
       p.log10Zoom===input.log10Zoom && p.maxIter===input.maxIter &&
       p.juliaRe===input.juliaRe && p.juliaIm===input.juliaIm &&
       p.power===input.power && p.novaFlag===input.novaFlag &&
@@ -1371,6 +1517,7 @@ export class SoftspaceBrotPool {
       }
     }
     if (this.optics.interrupted) return false;
+    if (!useLanes && this.readyPlate) this.consumePlate(ctx, rw, rh, input);
     if (!this.workers.length) this.startLanes?.();
     if (!this.workers.length || this.readyCount !== this.workers.length) return false;
     const poseChanged = contentKey !== this.lastContentKey;
@@ -1498,13 +1645,18 @@ export class SoftspaceBrotPool {
     const sendUniforms = (dirtyMask & DIRTY_UNIFORMS) !== 0 ? this.uniforms : null;
     // Only worker dispatch needs an isolated copy. A subarray here would
     // let structured clone serialize the entire vessel backing store.
+    const isPaged = this.pagedMeta.pageBlaCnt > 0 || this.refOrbitLenVal > REF_MAX_LEN;
     const sendRef =
       (dirtyMask & DIRTY_REF_BLA) !== 0 && this.refOrbitLenVal > 0
-        ? this.refOrbit.slice(0, this.refOrbitLenVal * (this.uniforms[63]===-1&&this.uniforms[49]?4:2))
+        ? this.refOrbit.slice(0, isPaged ? REF_MAX_LEN * 2 : Math.min(REF_MAX_LEN * 2, this.refOrbitLenVal * (this.uniforms[63]===-1&&this.uniforms[49]?4:2)))
         : null;
     const sendBla =
       (dirtyMask & DIRTY_REF_BLA) !== 0 && this.blaNodesVal > 0
-        ? this.blaBytes.slice(0,this.blaNodesVal * BLA_NODE_BYTES) : null;
+        ? (isPaged || this.pagedMeta.blaMode === 2
+          ? this.blaBytes.slice()
+          : this.blaBytes.slice(0, Math.min(BLA_MAX_NODES, this.blaNodesVal) * BLA_NODE_BYTES))
+        : null;
+    const sendMeta = (dirtyMask & DIRTY_REF_BLA) !== 0 ? { ...this.pagedMeta } : null;
 
     for (let i = 0; i < nWorkers; i++) {
       const recycleBuffer = this.activeUsesShared ? undefined : this.transferRing.takeForLane(i);
@@ -1520,6 +1672,7 @@ export class SoftspaceBrotPool {
         uniforms: sendUniforms,
         refOrbit: sendRef,
         blaBytes: sendBla,
+        pagedMeta: sendMeta,
         ...(recycleBuffer ? { recycleBuffer } : {}),
       };
       if (recycleBuffer) {

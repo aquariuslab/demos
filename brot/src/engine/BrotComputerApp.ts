@@ -1,7 +1,22 @@
-import {powerKind,powerOrigin,powerAcquire,powerSkip,powerLens,powerLoad,powerDescend,powerWiden} from "./powerMap";
+import {powerKind,isShipPowerKind,powerOrigin,powerAcquire,powerSkip,powerLens,powerLoad,powerDescend,powerWiden} from "./powerMap";
 import {densityOrigin,densityShift,densityOnset,holdDensity} from "./caustic";
 import {acquire} from "./branch";
 import {loadAddress,widen,descend,readCoordinate,returnEntry,opticalOrigin,atRoot,chart,coordinate,origin,onset,rechart,shift} from "./returnMap";
+import {
+  CHART_BASE_FRAC,
+  CHART_STEP_BITS,
+  decimalStringToExact,
+  deserializeChartDescriptor,
+  emptyChart,
+  exactFromChart,
+  exactToDecimalString,
+  exactToDyadicPoint,
+  normalizeDyadicPoint,
+  rechartDyadicPoint,
+  serializeChartDescriptor,
+  targetChartDepth,
+  type DyadicChartDescriptor,
+} from "./dyadicChart";
 // Eight-family explorer with Q32.736 gesture anchors and 68-word XOR history.
 // The D12 reference orbit feeds the optical pass and the cutaway reads its state.
 
@@ -228,18 +243,22 @@ function seedForLandmark(family: FractalFamilyId, landmarkId: string): number {
 const RESUME_ID = import.meta.env.VITE_PROGRAM_SRI;
 // The only writer is this entry's own machine. Never follow a stored
 // address before checking the allocation graph, including sealed prefixes.
-function admitVisit(v:Uint32Array, r:Uint32Array):boolean {
+function admitVisit(v:Uint32Array, r:Uint32Array, chartWords?:Uint32Array):boolean {
   if(!(v instanceof Uint32Array) || v.length<12 || v.length!==v[0] ||
      !(r instanceof Uint32Array) || r.length!==68 )return false;
+  let parsedChart: DyadicChartDescriptor | null = null;
+  if (chartWords !== undefined) {
+    parsedChart = deserializeChartDescriptor(chartWords);
+    if (!parsedChart) return false;
+  }
+  const hasDyadic = !!parsedChart && parsedChart.depth > 0;
   const wide=(lo:number,hi:number)=>(hi|0)*4294967296+lo;
   const exact=Number.isSafeInteger;
   const start=wide(v[5],v[9]),tip=wide(v[4],v[10]),at=wide(r[67],v[11]);
   if(!exact(start)||!exact(tip)||!exact(at)||tip<start||at>tip||!exact(tip-start))return false;
   const view=new DataView(r.buffer,r.byteOffset,r.byteLength);
   const zoom=view.getFloat64(200,true);
-  const density=r[53]===1||r[53]===2;
-  if(!(zoom>=-1 && zoom<2**50 && (density ? zoom<=densityOnset||densityOrigin(wordsToQ736(r,0),wordsToQ736(r,BIG_WORDS)) :
-      zoom<=256 || r[53]===0 || !!powerKind(FAMILY_ORDER[r[53]])))||r[53]>=FAMILY_ORDER.length||r[54]>=PALETTE_ORDER.length||r[52]>100000)return false;
+  if(!(zoom>=-1 && zoom<2**50)||r[53]>=FAMILY_ORDER.length||r[54]>=PALETTE_ORDER.length)return false;
   for(const pos of [56,58,60,64])if(!Number.isFinite(view.getFloat64(4*pos,true)))return false;
   const pins=new Set<number>(),ends=new Map<number,number>(),fixes=new Map<number,number>();
   for(let i=v[7];i;i=v[i]){
@@ -281,6 +300,12 @@ function admitVisit(v:Uint32Array, r:Uint32Array):boolean {
         if(delta===79){ fixes.set(i+79,n);size+=n; }
         else if(!fixes.has(i+delta)||n>fixes.get(i+delta)! )return false;
       }
+    }else if(type===6){
+      if(i+8>v.length)return false;
+      const pairs=v[i+7];
+      if(pairs>512)return false;
+      size=8+2*pairs;
+      for(const bits of [v[i+3],v[i+4],mask&7])for(let x=bits;x;x&=x-1)size++;
     }else return false;
     const bridge=!type && !v[i] && end===-Number.MAX_SAFE_INTEGER;
     if((!exact(first)&&!bridge)||first>=end||!exact(end-first)||i+size>v.length||
@@ -296,14 +321,13 @@ function admitVisit(v:Uint32Array, r:Uint32Array):boolean {
     head=i;
   }
   if(head!==v[3]||(head&&ends.get(head)! >tip))return false;
-  if(r[53]===0){
+  if(!hasDyadic && r[53]===0){
     const x=wordsToQ736(r,0),y=wordsToQ736(r,BIG_WORDS);
-    return loadAddress(x,y,()=>v,ends)&&(zoom<=256||chart(x,y,zoom));
+    return loadAddress(x,y,()=>v,ends);
   }
-  const k=powerKind(FAMILY_ORDER[r[53]]);
-  if(k&&zoom>208){
+  if(!hasDyadic && isShipPowerKind(FAMILY_ORDER[r[53]]) && zoom>208){
     const x=wordsToQ736(r,0),y=wordsToQ736(r,BIG_WORDS);
-    return powerLoad(x,y,()=>v,ends)&&(zoom<=256||!!powerOrigin(k,x,y,true));
+    return powerLoad(x,y,()=>v,ends);
   }
   return true;
 }
@@ -332,6 +356,7 @@ export class BrotComputerApp implements BrotComputerController {
   private landmarkIndex = 0;
   private centerReQ = 0n;
   private centerImQ = 0n;
+  private dyadicChart: DyadicChartDescriptor = emptyChart();
   private log10Zoom = 0.0;
   private maxIter = 512;
   private juliaRe = -0.74543;
@@ -387,8 +412,10 @@ export class BrotComputerApp implements BrotComputerController {
       const clock=this.computer.leaveClock();
       if(!clock)return;
       const visit=new Uint32Array(v.ex.memory.buffer,v.base,v.meta[0]);
-      // Copy each live range into its own exact-length buffer.
+      // Copy each live range into its own exact-length buffer, including active child-chart stack.
+      const chartWords = this.dyadicChart.depth > 0 ? serializeChartDescriptor(this.dyadicChart) : undefined;
       const data={program:RESUME_ID,visit:visit.slice(),pose:this.curState.slice(),
+        ...(chartWords ? {chart:chartWords} : {}),
         clock,paused:this.paused,direction:this.timeDirection};
       history.replaceState({...state,aqBrot1:data},'');
     }catch(e){console.warn("Brot visit entry unavailable",e);}
@@ -399,7 +426,7 @@ export class BrotComputerApp implements BrotComputerController {
     const data=history.state?.aqBrot1;
     if(!data||!RESUME_ID||data.program!==RESUME_ID||
        typeof data.paused!=='boolean'||(data.direction!==1&&data.direction!==-1)||
-       !admitVisit(data.visit,data.pose))return;
+       !admitVisit(data.visit,data.pose,data.chart))return;
     const words=data.visit;
     if(words.length>v.capacity){
       const size=Math.ceil(words.byteLength/65536)*65536;
@@ -408,6 +435,12 @@ export class BrotComputerApp implements BrotComputerController {
     }
     if(!this.computer.resumeClock(data.clock,data.paused))return;
     new Uint32Array(v.ex.memory.buffer,v.base,words.length).set(words);
+    const chartToLoad = (data.chart instanceof Uint32Array && data.chart.length >= 4)
+      ? data.chart
+      : serializeChartDescriptor(emptyChart());
+    const chartPtr = v.ex.br_visit_chart_ptr();
+    new Uint32Array(v.ex.memory.buffer, chartPtr, chartToLoad.length).set(chartToLoad);
+    v.ex.br_visit_chart_load(chartPtr, chartToLoad.length);
     this.curState.set(data.pose);
     this.unpackCurrentState(this.curState);
     this.historyStart=(words[9]|0)*4294967296+words[5];
@@ -540,26 +573,30 @@ export class BrotComputerApp implements BrotComputerController {
   private lastClickY = 0;
   private activePointers = new Map<number, { x: number; y: number }>();
   private interactionActiveUntilMs = 0;
-  private pinch: { re: bigint; im: bigint; log: number; distance: number } | null = null;
+  private pinch: { re: bigint; im: bigint; log: number; chart?: DyadicChartDescriptor; distance: number } | null = null;
   private tap: { x: number; y: number; t: number; hint: boolean } | null = null;
-  private dive: { anchor: {re: bigint; im: bigint; log: number};
+  private dive: { anchor: {re: bigint; im: bigint; log: number; chart?: DyadicChartDescriptor};
     x: number; y: number; originPx: number; targetX: number; previousLog: number;
-    speed: number; elapsed: number; resident?: boolean; follow:boolean; nextFocus:number } | null = null;
-  private powerKind(){return powerKind(this.family);}
+    speed: number; elapsed: number; resident?: boolean; follow:boolean; nextFocus:number;
+    lastDyadicAim?: number } | null = null;
+  private shipReturn(){return isShipPowerKind(this.family);}
   private nested():boolean {
-    if(this.powerKind())return this.log10Zoom>onset&&!!this.basis(this.centerReQ,this.centerImQ,this.log10Zoom);
+    if(this.dyadicChart.depth>0)return false;
+    if(this.shipReturn())return this.log10Zoom>onset&&!!this.basis(this.centerReQ,this.centerImQ,this.log10Zoom);
     if(isMetropolisFamily(this.family))return this.log10Zoom>densityOnset && !!densityOrigin(this.centerReQ,this.centerImQ);
     return this.family==="mandelbrot" && chart(this.centerReQ,this.centerImQ,this.log10Zoom);
   }
   private basis(re:bigint,im:bigint,z:number) {
+    if(this.dyadicChart.depth>0)return undefined;
     if(isMetropolisFamily(this.family))return densityOrigin(re,im);
-    return this.family==="mandelbrot"?origin(re,im,z>onset):powerOrigin(this.powerKind(),re,im,z>onset);
+    return this.family==="mandelbrot"?origin(re,im,z>onset):this.shipReturn()?powerOrigin(powerKind(this.family),re,im,z>onset):undefined;
   }
   private lift(){
     return isMetropolisFamily(this.family)?densityShift:shift;
   }
   private reportedBudget():number {
-    if(this.powerKind()){
+    if(this.dyadicChart.depth>0)return this.maxIter;
+    if(this.shipReturn()){
       const {centerReQ:r,centerImQ:i,log10Zoom:z}=this;
       const p=powerLens(this.family,z,r,i);
       if(p){
@@ -574,34 +611,21 @@ export class BrotComputerApp implements BrotComputerController {
     const {skip,remaining}=returnEntry(mant,exp,z,this.backingW,this.backingH,this.centerReQ,this.centerImQ);
     return Math.max(this.maxIter,skip+remaining);
   }
-  private precisionLimit(anchor?:{re:bigint,im:bigint,log:number}): number {
+  /** Legacy algebraic return-chart horizon for Mandelbrot stem descent (returns.mjs). */
+  private mandelbrotReturnLimit(anchor?:{re:bigint,im:bigint,log:number}): number {
     const a=anchor?.re??this.centerReQ,b=anchor?.im??this.centerImQ;
-    if(this.family==="mandelbrot"){
-      const z=anchor?.log??this.log10Zoom,base=origin(a,b,z>onset);
-      if(atRoot(a,b))return Number.POSITIVE_INFINITY;
-      if(base){
-        const bits=Math.log2(Math.max(Math.abs(Number(a-base.re)),Math.abs(Number(b-base.im))));
-        return Math.max(onset,z,(640+114+shift(z)-bits)/Math.LOG2E/Math.LN10);
-      }
-    }
-    if(this.powerKind()){
-      const z=anchor?.log??this.log10Zoom,p=this.basis(a,b,z);
-      if(p){
-        const d=Math.max(Math.abs(Number(a-p.re)),Math.abs(Number(b-p.im)));
-        if(!d)return Infinity;
-        return Math.max(onset,z,(640+114+shift(z)-Math.log2(d))/Math.LOG2E/Math.LN10);
-      }
-    }
-    if(isMetropolisFamily(this.family)){
-      const z=anchor?.log??this.log10Zoom,base=densityOrigin(a,b);
-      if(base){
-        const d=Math.max(Math.abs(Number(a-base.re)),Math.abs(Number(b-base.im)));
-        if(!d)return Number.POSITIVE_INFINITY;
-        return Math.max(densityOnset,z,(640+114+densityShift(z)-Math.log2(d))/Math.LOG2E/Math.LN10);
-      }
+    const z=anchor?.log??this.log10Zoom,base=origin(a,b,z>onset);
+    if(atRoot(a,b))return Number.POSITIVE_INFINITY;
+    if(base){
+      const bits=Math.log2(Math.max(Math.abs(Number(a-base.re)),Math.abs(Number(b-base.im))));
+      return Math.max(onset,z,(640+114+shift(z)-bits)/Math.LOG2E/Math.LN10);
     }
     const p=computePixelScaleExp(this.family,this.cssW,this.cssH,this.backingH,0);
     return (Math.log2(p.mant)+p.exp+FRAC_BITS-PIXEL_GUARD_BITS)*Math.LOG10E*Math.LN2;
+  }
+  /** Zero artificial depth cap across all 8 fractal families via unified dyadic child-chart re-centering. */
+  private precisionLimit(_anchor?:{re:bigint,im:bigint,log:number}): number {
+    return Number.POSITIVE_INFINITY;
   }
 
   // 60 Hz fixed-timestep loop & FPS metrology
@@ -768,27 +792,31 @@ export class BrotComputerApp implements BrotComputerController {
         }
         const d=this.dive;
         if(d.follow && ex.br_hold_focus_due(reg)){
-          const a=this.pool.aim(d.targetX,d.y,this.buildFrameInput(true));
-          if(a){
-            const point=this.pointAt(a.u,a.v);
-            const target=this.family==="mandelbrot" ? (point.log>onset
-              ? descend(point.re,point.im,point.log,false,this.signedVisit)
-              : acquire(point.re,point.im,point.log)) : this.powerKind()&&point.log>onset
-              ? powerDescend(point.re,point.im,point.log,this.signedVisit)
-              : powerAcquire(this.powerKind(),point.re,point.im,point.log);
-            d.anchor=target??point;d.resident=false;
-            if(target)d.follow=false;
-          }
-          ex.br_hold_focus(reg,a?1:0);
-          // At 736 - 128 - 15 bits the ordinary acquisition has no room
-          // for its smallest recovery disk plus the subpixel guard.
-          // Keep the same local aim on that stem if it would stop at 208.
-          // widen still projects the solved address onto q736 until then.
-          if(a && d.follow && this.family==="mandelbrot" &&
-             (d.anchor.log>onset?d.nextFocus>this.precisionLimit(d.anchor):
-              Math.floor(d.anchor.log*Math.LOG2E*Math.LN10)>=736-128-15&&this.precisionLimit(d.anchor)===onset)){
-            const next=descend(d.anchor.re,d.anchor.im,d.anchor.log,true,this.signedVisit);
-            if(next){d.anchor=next;d.follow=false;}
+          const deepDyadic = this.dyadicChart.depth > 0;
+          if(deepDyadic && d.lastDyadicAim !== undefined && this.log10Zoom < d.lastDyadicAim + 25){
+            ex.br_hold_focus(reg,1);
+          } else {
+            const a=this.pool.aim(d.targetX,d.y,this.buildFrameInput(true));
+            if(deepDyadic) d.lastDyadicAim = this.log10Zoom;
+            if(a){
+              const point=this.pointAt(a.u,a.v);
+              const target = deepDyadic ? undefined
+                : this.family==="mandelbrot" ? (point.log>onset
+                  ? descend(point.re,point.im,point.log,false,this.signedVisit)
+                  : acquire(point.re,point.im,point.log))
+                : this.shipReturn()&&point.log>onset
+                  ? powerDescend(point.re,point.im,point.log,this.signedVisit)
+                  : this.shipReturn() ? powerAcquire(powerKind(this.family),point.re,point.im,point.log) : undefined;
+              d.anchor=target??point;d.resident=false;
+              if(target)d.follow=false;
+            }
+            ex.br_hold_focus(reg,(a||deepDyadic)?1:0);
+            if(a && d.follow && !deepDyadic && this.family==="mandelbrot" &&
+               (d.anchor.log>onset?d.nextFocus>this.mandelbrotReturnLimit(d.anchor):
+                Math.floor(d.anchor.log*Math.LOG2E*Math.LN10)>=736-128-15&&this.mandelbrotReturnLimit(d.anchor)===onset)){
+              const next=descend(d.anchor.re,d.anchor.im,d.anchor.log,true,this.signedVisit);
+              if(next){d.anchor=next;d.follow=false;}
+            }
           }
         }
         const delta=ex.br_hold_slide(reg,finger.x,finger.y,rect.left,rect.width,
@@ -925,14 +953,24 @@ export class BrotComputerApp implements BrotComputerController {
   }
 
   private unpackCurrentState(src: Uint32Array): void {
+    const v = this.visit;
+    if (v) {
+      const clen = v.ex.br_visit_chart_len();
+      if (clen >= 4) {
+        const cwords = new Uint32Array(v.ex.memory.buffer, v.ex.br_visit_chart_ptr(), clen);
+        this.dyadicChart = deserializeChartDescriptor(cwords) ?? emptyChart();
+      } else {
+        this.dyadicChart = emptyChart();
+      }
+    }
     this.centerReQ = wordsToQ736(src, 0);
     this.centerImQ = wordsToQ736(src, BIG_WORDS);
     this.log10Zoom = readF64(src, 50);
     this.maxIter = src[52] >>> 0;
     this.family = FAMILY_ORDER[src[53] % FAMILY_ORDER.length] ?? "mandelbrot";
-    if(this.powerKind()&&!powerLoad(this.centerReQ,this.centerImQ,this.signedVisit))
+    if(this.dyadicChart.depth===0 && this.shipReturn()&&!powerLoad(this.centerReQ,this.centerImQ,this.signedVisit))
       throw RangeError("missing ship return");
-    if(this.family==="mandelbrot"&&!loadAddress(this.centerReQ,this.centerImQ,this.signedVisit))
+    if(this.dyadicChart.depth===0 && this.family==="mandelbrot"&&!loadAddress(this.centerReQ,this.centerImQ,this.signedVisit))
       throw RangeError("missing signed parent glide");
     this.palette = PALETTE_ORDER[src[54] % PALETTE_ORDER.length] ?? "obsidian_silver";
     const lmList = CURATED_LANDMARKS[this.family];
@@ -949,13 +987,40 @@ export class BrotComputerApp implements BrotComputerController {
     this.simStep = this.visit?(this.visit.meta[11]|0)*4294967296+src[67]:(src[67]|0);
   }
 
-  /** Commit current mutated logical fields as one exact N2 XOR ring entry and increment simStep. */
+  private reserveVisitChart(nextLen: number): ResidentVisit {
+    const v = this.visit!;
+    const need = v.ex.br_visit_need_chart(v.base, nextLen);
+    if (need > v.capacity) {
+      const bytes = Math.ceil(need * 4 / 65536) * 65536;
+      if (v.ex.ss_brot_visit_ptr(bytes) !== v.base) throw Error("Brot visit reservation failed");
+      v.capacity = bytes / 4;
+    }
+    if (v.meta.buffer !== v.ex.memory.buffer) this.rebindVisit();
+    return v;
+  }
+
+  /** Commit current mutated logical fields as one exact N2 XOR ring entry (with optional BR_CHART edge) and increment simStep. */
   private commitStateOp(invalidate=true,keepMetroDensity=false){
-    const v=this.reserveVisit();
+    const curChartLen = this.visit!.ex.br_visit_chart_len();
+    const nextChartWords = serializeChartDescriptor(this.dyadicChart);
+    const nextChartLen = nextChartWords.length;
+    let chartChanged = curChartLen !== nextChartLen;
+    if (!chartChanged) {
+      const live = new Uint32Array(this.visit!.ex.memory.buffer, this.visit!.ex.br_visit_chart_ptr(), curChartLen);
+      for (let i = 0; i < nextChartLen; i++) {
+        if (live[i] !== nextChartWords[i]) { chartChanged = true; break; }
+      }
+    }
+    const v = chartChanged ? this.reserveVisitChart(nextChartLen) : this.reserveVisit();
     this.simStep++;
     this.packCurrentState(this.tmpState);
     if(this.dive)this.dive.resident=false;
-    if(v.ex.br_visit_commit(v.base,v.reg,v.capacity)<0)throw Error("Brot visit admission failed");
+    if (chartChanged) {
+      new Uint32Array(v.ex.memory.buffer, v.ex.br_visit_chart_next_ptr(), nextChartLen).set(nextChartWords);
+      if(v.ex.br_visit_commit_chart(v.base,v.reg,v.capacity,nextChartLen)<0)throw Error("Brot chart visit admission failed");
+    } else {
+      if(v.ex.br_visit_commit(v.base,v.reg,v.capacity)<0)throw Error("Brot visit admission failed");
+    }
     this.historyStart=(v.meta[9]|0)*4294967296+v.meta[5];
     this.ringHead++;this.ringLen++;
     this.ringRedo=0;this.inNegBijection=false;
@@ -966,6 +1031,7 @@ export class BrotComputerApp implements BrotComputerController {
   private applyLandmarkFields(spec: LandmarkSpec, idx: number): void {
     this.family = spec.family;
     this.landmarkIndex = idx;
+    this.dyadicChart = emptyChart();
     this.centerReQ = decimalStringToQ736(spec.centerRe);
     this.centerImQ = decimalStringToQ736(spec.centerIm);
     this.log10Zoom = spec.log10Zoom;
@@ -1099,39 +1165,79 @@ export class BrotComputerApp implements BrotComputerController {
       const label=(x?:string)=>x?.startsWith("m.")?"m":x?.startsWith("s7.")?"s7":"";
       const symbolic=label(params.centerRe);
       if(symbolic!==label(params.centerIm))throw RangeError("an orbit address needs both axes");
-      let re=params.centerRe===undefined?this.centerReQ:readCoordinate(true,params.centerRe,z);
-      let im=params.centerIm===undefined?this.centerImQ:readCoordinate(false,params.centerIm,z);
-      const moving=this.nested() && !symbolic;
-      if(moving && (params.centerRe!==undefined)!==(params.centerIm!==undefined))
-        throw RangeError("a change of chart needs both axes");
-      const prior=moving&&params.centerRe===undefined?this.log10Zoom:0;
-      if(this.powerKind()&&!powerLoad(re,im,this.signedVisit))throw RangeError("missing ship return");
-      if(this.family==="mandelbrot"&&!loadAddress(re,im,this.signedVisit))
-        throw RangeError("missing signed parent glide");
-      const local=this.basis(re,im,symbolic?z:prior);
-      if(symbolic&&isMetropolisFamily(this.family)&&z<=densityOnset)throw RangeError("outside the density chart");
-      if(symbolic&&(!local||coordinate(true,re,z,0,true,local.re)!==params.centerRe||
-         coordinate(false,im,z,0,true,local.im)!==params.centerIm))throw RangeError("outside the orbit chart");
-      const next=symbolic?z:Math.min(z,this.precisionLimit({re,im,log:prior}));
-      if(local&&!symbolic){
-        const point={re,im,log:prior};
-        const back=this.family==="mandelbrot"?widen(point,next,this.signedVisit):this.powerKind()?powerWiden(point,next,this.signedVisit):point;
-        if(back!==point){re=back.re;im=back.im;}
-        else {
-          re=rechart(re,local.re,prior,next,this.lift());
-          im=rechart(im,local.im,prior,next,this.lift());
+      const wantDepth = !symbolic ? targetChartDepth(z) : 0;
+      const hasExplicitCoords = params.centerRe!==undefined || params.centerIm!==undefined;
+      let usedDyadic = false;
+      if (!symbolic && (this.dyadicChart.depth > 0 || wantDepth > 0)) {
+        // Check if this coordinate belongs to a legacy algebraic return chart first (only when depth === 0)
+        let stayAlgebraic = false;
+        if (this.dyadicChart.depth === 0) {
+          const candRe = params.centerRe === undefined ? this.centerReQ : decimalStringToQ736(params.centerRe);
+          const candIm = params.centerIm === undefined ? this.centerImQ : decimalStringToQ736(params.centerIm);
+          const candPrior = this.nested() && !hasExplicitCoords ? this.log10Zoom : 0;
+          if (this.basis(candRe, candIm, candPrior)) stayAlgebraic = true;
+        }
+        if (!stayAlgebraic) {
+          usedDyadic = true;
+          if (hasExplicitCoords) {
+            const qBits = CHART_BASE_FRAC + wantDepth * CHART_STEP_BITS;
+            const curExact = exactFromChart(this.dyadicChart, this.centerReQ, this.centerImQ);
+            const curShift = BigInt(qBits - curExact.qBits);
+            const exRe = params.centerRe !== undefined
+              ? decimalStringToExact(params.centerRe, qBits)
+              : (curShift >= 0n ? curExact.re << curShift : curExact.re >> (-curShift));
+            const exIm = params.centerIm !== undefined
+              ? decimalStringToExact(params.centerIm, qBits)
+              : (curShift >= 0n ? curExact.im << curShift : curExact.im >> (-curShift));
+            const pt = exactToDyadicPoint(exRe, exIm, qBits, wantDepth);
+            this.dyadicChart = pt.chart;
+            this.centerReQ = pt.localReQ;
+            this.centerImQ = pt.localImQ;
+          } else {
+            const pt = rechartDyadicPoint(this.dyadicChart, this.centerReQ, this.centerImQ, wantDepth);
+            this.dyadicChart = pt.chart;
+            this.centerReQ = pt.localReQ;
+            this.centerImQ = pt.localImQ;
+          }
+          this.log10Zoom = z;
         }
       }
-      if(this.family==="mandelbrot"&&local&&next>onset){
-        const {mant,exp}=computePixelScaleExp(this.family,this.cssW,this.cssH,this.backingH,next);
-        returnEntry(mant,exp,next,this.backingW,this.backingH,re,im);
+      if (!usedDyadic) {
+        let re=params.centerRe===undefined?this.centerReQ:readCoordinate(true,params.centerRe,z);
+        let im=params.centerIm===undefined?this.centerImQ:readCoordinate(false,params.centerIm,z);
+        const moving=this.nested() && !symbolic;
+        if(moving && (params.centerRe!==undefined)!==(params.centerIm!==undefined))
+          throw RangeError("a change of chart needs both axes");
+        const prior=moving&&params.centerRe===undefined?this.log10Zoom:0;
+        if(this.shipReturn()&&!powerLoad(re,im,this.signedVisit))throw RangeError("missing ship return");
+        if(this.family==="mandelbrot"&&!loadAddress(re,im,this.signedVisit))
+          throw RangeError("missing signed parent glide");
+        const local=this.basis(re,im,symbolic?z:prior);
+        if(symbolic&&isMetropolisFamily(this.family)&&z<=densityOnset)throw RangeError("outside the density chart");
+        if(symbolic&&(!local||coordinate(true,re,z,0,true,local.re)!==params.centerRe||
+           coordinate(false,im,z,0,true,local.im)!==params.centerIm))throw RangeError("outside the orbit chart");
+        const next=z;
+        if(local&&!symbolic){
+          const point={re,im,log:prior};
+          const back=this.family==="mandelbrot"?widen(point,next,this.signedVisit):this.shipReturn()?powerWiden(point,next,this.signedVisit):point;
+          if(back!==point){re=back.re;im=back.im;}
+          else {
+            re=rechart(re,local.re,prior,next,this.lift());
+            im=rechart(im,local.im,prior,next,this.lift());
+          }
+        }
+        if(this.family==="mandelbrot"&&local&&next>onset){
+          const {mant,exp}=computePixelScaleExp(this.family,this.cssW,this.cssH,this.backingH,next);
+          returnEntry(mant,exp,next,this.backingW,this.backingH,re,im);
+        }
+        this.dyadicChart = emptyChart();
+        this.centerReQ=re;
+        this.centerImQ=im;
+        this.log10Zoom=next;
       }
-      this.centerReQ=re;
-      this.centerImQ=im;
-      this.log10Zoom=next;
     }
     if (typeof params.maxIter === "number" && Number.isFinite(params.maxIter)) {
-      this.maxIter = Math.max(32, Math.min(100_000, Math.round(params.maxIter)));
+      this.maxIter = Math.max(32, Math.round(params.maxIter));
     }
     if (typeof params.juliaRe === "number" && Number.isFinite(params.juliaRe)) {
       this.juliaRe = params.juliaRe;
@@ -1150,10 +1256,13 @@ export class BrotComputerApp implements BrotComputerController {
   // Express both endpoints on the same Q32.736 lattice. Never subtract two
   // deep absolute coordinates as JavaScript numbers. A moving pinch midpoint
   // is a translation too, even when the distance between fingers is constant.
-  private offsetAt(x: number, y: number, log: number, nested=this.nested()): [bigint, bigint] {
-    const { mant, exp } = computePixelScaleExp(this.family, this.cssW, this.cssH, this.backingH, log, this.family==="mandelbrot" || (isMetropolisFamily(this.family)&&log>densityOnset) || (this.powerKind()&&log>onset) ?this.visit?.ex.br_visit_fraction:undefined);
-    const u = doubleExpToQ736((x - 0.5) * this.backingW * mant, exp+(nested?this.lift()(log):0));
-    const v = doubleExpToQ736((y - 0.5) * this.backingH * mant, exp+(nested?this.lift()(log):0));
+  private offsetAt(x: number, y: number, log: number, nested=this.nested(), dyadicExpOverride?: number): [bigint, bigint] {
+    const dyExp = dyadicExpOverride ?? this.dyadicChart.dyadicExp;
+    const useFrac = dyExp === 0 && (this.family==="mandelbrot" || (isMetropolisFamily(this.family)&&log>densityOnset) || (this.shipReturn()&&log>onset));
+    const { mant, exp } = computePixelScaleExp(this.family, this.cssW, this.cssH, this.backingH, log, useFrac ? this.visit?.ex.br_visit_fraction : undefined);
+    const shiftExp = exp + (nested ? this.lift()(log) : dyExp);
+    const u = doubleExpToQ736((x - 0.5) * this.backingW * mant, shiftExp);
+    const v = doubleExpToQ736((y - 0.5) * this.backingH * mant, shiftExp);
     if (isMetropolisFamily(this.family)) return [v, u];
     return [u, this.family === "burning_ship" ? v : -v];
   }
@@ -1162,7 +1271,7 @@ export class BrotComputerApp implements BrotComputerController {
   // the exact root again after each release, pan, resize or rewind. Subtract
   // in Q32.736 first. Only the ratios used for hit testing are floating point.
   private flightTarget(x:number, y:number, rect:DOMRect, hint=false) {
-    if(this.family==="mandelbrot"){
+    if(this.dyadicChart.depth===0 && this.family==="mandelbrot"){
       const log=this.log10Zoom;
       const [halfW,halfH]=this.offsetAt(1,1,log);
       const hit=(re:bigint,im:bigint,label=false)=>{
@@ -1173,18 +1282,10 @@ export class BrotComputerApp implements BrotComputerController {
           return {anchor:{re,im,log},u,v,follow:false};
         }
       };
-      // A locally acquired return has the same eye as the opening
-      // spiral. Recover it from the signed axes even after a cold visit.
-      // Rounding a second pointer back to a sampled pixel loses the root.
-      // A fresh visit has no disposable stem. Recover it before the
-      // handoff even when the new grip is outside the old eye.
       const local=origin(this.centerReQ,this.centerImQ,log>onset||
         Math.floor(log*Math.LOG2E*Math.LN10)>=736-128-15);
       const eye=local && hit(local.re,local.im);
       if(eye)return eye;
-      // Earlier in a flight the offset can be larger than the local
-      // return chart. The preceding glide still owns its signed anchor.
-      // Only a verified algebraic return may suppress further local aim.
       const v=this.visit;
       if(v && !local && log<=onset){
         const saved=v.ex.br_hold_anchor(v.base);
@@ -1201,15 +1302,15 @@ export class BrotComputerApp implements BrotComputerController {
         if(held)return held;
       }
     }
-    if(this.powerKind()&&this.log10Zoom>5){
+    if(this.dyadicChart.depth===0 && this.shipReturn()&&this.log10Zoom>5){
       const {centerReQ:re,centerImQ:im,log10Zoom:log}=this;
-      let p=powerOrigin(this.powerKind(),re,im,log>onset);
+      let p=powerOrigin(powerKind(this.family),re,im,log>onset);
       const v=this.visit;
       if(!p&&log<=onset&&v){
         const anchor=v.ex.br_hold_anchor(v.base);
         if(anchor){
           const a=new Uint32Array(v.ex.memory.buffer,anchor,2*BIG_WORDS);
-          p=powerOrigin(this.powerKind(),wordsToQ736(a,0),wordsToQ736(a,BIG_WORDS),true);
+          p=powerOrigin(powerKind(this.family),wordsToQ736(a,0),wordsToQ736(a,BIG_WORDS),true);
         }
       }
       if(p){
@@ -1219,7 +1320,7 @@ export class BrotComputerApp implements BrotComputerController {
           return {anchor:{re:p.re,im:p.im,log},u,v,follow:false};
       }
     }
-    if(isMetropolisFamily(this.family)){
+    if(this.dyadicChart.depth===0 && isMetropolisFamily(this.family)){
       const [halfRe,halfIm]=this.offsetAt(1,1,this.log10Zoom);
       const p=this.pointAt(x,y);
       const z=holdDensity(p.re,p.im,2*Math.abs(Number(halfRe))*2**-FRAC_BITS/rect.height);
@@ -1232,16 +1333,20 @@ export class BrotComputerApp implements BrotComputerController {
     const a=this.pool.aim(x,y,this.buildFrameInput(true));
     const u=a?.u??x,v=a?.v??y;
     const point=this.pointAt(u,v);
-    const branch=a && this.family==="mandelbrot" && (point.log>onset
+    const branch = this.dyadicChart.depth===0 && a && this.family==="mandelbrot" && (point.log>onset
       ? descend(point.re,point.im,point.log,false,this.signedVisit)
-      : point.log+1.25>onset&&this.precisionLimit(point)===onset&&descend(point.re,point.im,point.log,true,this.signedVisit));
-    const ship=a && this.powerKind()&&point.log>onset && powerDescend(point.re,point.im,point.log,this.signedVisit);
+      : point.log+1.25>onset&&this.mandelbrotReturnLimit(point)===onset&&descend(point.re,point.im,point.log,true,this.signedVisit));
+    const ship = this.dyadicChart.depth===0 && a && this.shipReturn()&&point.log>onset && powerDescend(point.re,point.im,point.log,this.signedVisit);
     return {anchor:ship||branch||point,u,v,follow:!ship&&!branch&&!isMetropolisFamily(this.family)};
   }
 
   private pointAt(x: number, y: number) {
     const [dx, dy] = this.offsetAt(x, y, this.log10Zoom);
-    return { re: this.centerReQ + dx, im: this.centerImQ + dy, log: this.log10Zoom };
+    if (this.dyadicChart.depth > 0) {
+      const pt = normalizeDyadicPoint(this.dyadicChart, this.centerReQ + dx, this.centerImQ + dy);
+      return { re: pt.localReQ, im: pt.localImQ, log: this.log10Zoom, chart: pt.chart };
+    }
+    return { re: this.centerReQ + dx, im: this.centerImQ + dy, log: this.log10Zoom, chart: this.dyadicChart };
   }
 
   zoomAt(nx: number, ny: number, factor: number): void {
@@ -1251,18 +1356,50 @@ export class BrotComputerApp implements BrotComputerController {
     this.placePoint(this.pointAt(cx, cy), cx, cy, factor);
   }
 
-  private placePoint(anchor: { re: bigint; im: bigint; log: number }, x: number, y: number, scale: number, destination?:number) {
+  private placePoint(anchor: { re: bigint; im: bigint; log: number; chart?: DyadicChartDescriptor }, x: number, y: number, scale: number, destination?:number) {
     if (this.machineHeld || !this.computer.isCoreReady || !this.canAppend()) return;
     const nextZoom=destination??Math.max(MIN_LOG10_ZOOM,Math.min(this.precisionLimit(anchor),anchor.log+Math.log10(scale)));
     const d=this.dive;
-    if(this.family==="mandelbrot")anchor=widen(anchor,nextZoom,this.signedVisit);
-    else if(this.powerKind())anchor=powerWiden(anchor,nextZoom,this.signedVisit);
-    const relative=this.basis(anchor.re,anchor.im,anchor.log);
+    const anchorChart = anchor.chart ?? (this.dyadicChart.depth > 0 ? this.dyadicChart : emptyChart());
+    if (anchorChart.depth === 0 && this.dyadicChart.depth === 0) {
+      if(this.family==="mandelbrot")anchor=widen(anchor,nextZoom,this.signedVisit);
+      else if(this.shipReturn())anchor=powerWiden(anchor,nextZoom,this.signedVisit);
+    }
+    const relative = (anchorChart.depth === 0 && this.dyadicChart.depth === 0) ? this.basis(anchor.re,anchor.im,anchor.log) : undefined;
+    const wantDepth = relative ? 0 : targetChartDepth(nextZoom);
+
+    if (wantDepth > 0 || this.dyadicChart.depth > 0 || anchorChart.depth > 0) {
+      const recharted = rechartDyadicPoint(anchorChart, anchor.re, anchor.im, wantDepth);
+      const [dx, dy] = this.offsetAt(x, y, nextZoom, false, recharted.chart.dyadicExp);
+      const placed = normalizeDyadicPoint(recharted.chart, recharted.localReQ - dx, recharted.localImQ - dy);
+      if (placed.localReQ === this.centerReQ && placed.localImQ === this.centerImQ &&
+          placed.chart.depth === this.dyadicChart.depth && nextZoom === this.log10Zoom) return;
+      this.interactionActiveUntilMs = performance.now() + 120;
+      this.dyadicChart = placed.chart;
+      this.centerReQ = placed.localReQ;
+      this.centerImQ = placed.localImQ;
+      this.log10Zoom = nextZoom;
+      if (d && d.anchor === anchor && recharted.chart.depth > anchorChart.depth) {
+        d.anchor = { re: recharted.localReQ, im: recharted.localImQ, log: anchor.log, chart: recharted.chart };
+        d.resident = false;
+      }
+      if (this.family === "newton") {
+        this.maxIter = Math.max(this.maxIter, 128 + 64 * Math.ceil(Math.max(0, nextZoom - 1.75) / 4));
+      } else if (!isMetropolisFamily(this.family)) {
+        const adaptiveIter = Math.max(512, 256 * Math.ceil((512 + Math.max(0, nextZoom) * 80) / 256));
+        if (adaptiveIter > this.maxIter) this.maxIter = adaptiveIter;
+      }
+      this.commitStateOp(true);
+      this.computer.noteInput();
+      this.emitSnapshot();
+      return;
+    }
+
     const root=this.family==="mandelbrot"?atRoot(anchor.re,anchor.im):relative?.re===anchor.re&&relative.im===anchor.im;
     if(destination!==undefined && d &&
        !this.inNegBijection && !this.ringRedo && nextZoom!==this.log10Zoom){
       const centered=x===.5 && y===.5;
-      const limit=this.family==="mandelbrot"||this.powerKind()?onset:isMetropolisFamily(this.family)?densityOnset:Infinity;
+      const limit=this.family==="mandelbrot"||this.shipReturn()?onset:isMetropolisFamily(this.family)?densityOnset:Infinity;
       const within=root||Math.max(this.log10Zoom,nextZoom)<=limit;
       if(centered ? (within||!relative)&&this.centerReQ===anchor.re&&this.centerImQ===anchor.im : within){
         const v=this.reserveVisit();
@@ -1275,7 +1412,7 @@ export class BrotComputerApp implements BrotComputerController {
         // Keep the scale selected by each plate. A browser rounding
         // difference is carried by the existing signed scale witness.
         const scale=this.family==="mandelbrot" || centered ? undefined :
-          computePixelScaleExp(this.family,this.cssW,this.cssH,this.backingH,nextZoom,(isMetropolisFamily(this.family)&&nextZoom>densityOnset)||(this.powerKind()&&nextZoom>onset)?v.ex.br_visit_fraction:undefined);
+          computePixelScaleExp(this.family,this.cssW,this.cssH,this.backingH,nextZoom,(isMetropolisFamily(this.family)&&nextZoom>densityOnset)||(this.shipReturn()&&nextZoom>onset)?v.ex.br_visit_fraction:undefined);
         if(scale&&relative)scale.exp+=this.lift()(nextZoom);
         if(v.ex.br_hold_commit(v.base,v.reg,v.capacity,nextZoom,base,this.backingW,this.backingH,
                               scale?.mant??0,scale?.exp??0)){
@@ -1307,9 +1444,9 @@ export class BrotComputerApp implements BrotComputerController {
     if(this.family==="newton"){
       this.maxIter=Math.max(this.maxIter,128+64*Math.ceil(Math.max(0,nextZoom-1.75)/4));
     }else if (!isMetropolisFamily(this.family)) {
-      // Smoothly scale iteration ceiling with zoom depth so filaments stay rich at deep zoom
-      const adaptiveIter = Math.min(100_000, Math.max(512,
-        256*Math.ceil((512+Math.max(0,nextZoom)*80)/256)));
+      // Smoothly scale iteration ceiling with zoom depth without any 100k ceiling
+      const adaptiveIter = Math.max(512,
+        256*Math.ceil((512+Math.max(0,nextZoom)*80)/256));
       if (adaptiveIter > this.maxIter) this.maxIter = adaptiveIter;
     }
     this.commitStateOp(true);
@@ -1320,9 +1457,11 @@ export class BrotComputerApp implements BrotComputerController {
   panBy(dnx: number, dny: number): void {
     if (this.machineHeld || !this.computer.isCoreReady || !this.canAppend()) return;
     if (!Number.isFinite(dnx) || !Number.isFinite(dny)) return;
+    const useFrac = this.dyadicChart.depth === 0 && ((isMetropolisFamily(this.family)&&this.log10Zoom>densityOnset)||(this.shipReturn()&&this.log10Zoom>onset));
     const ps = computePixelScaleExp(this.family, this.cssW, this.cssH, this.backingH, this.log10Zoom,
-      (isMetropolisFamily(this.family)&&this.log10Zoom>densityOnset)||(this.powerKind()&&this.log10Zoom>onset)?this.visit?.ex.br_visit_fraction:undefined);
-    if(this.nested())ps.exp+=shift(this.log10Zoom);
+      useFrac ? this.visit?.ex.br_visit_fraction : undefined);
+    if(this.nested())ps.exp+=this.lift()(this.log10Zoom);
+    else ps.exp += this.dyadicChart.dyadicExp;
     if (isMetropolisFamily(this.family)) {
       this.centerReQ -= doubleExpToQ736(dny * this.backingH * ps.mant, ps.exp);
       this.centerImQ -= doubleExpToQ736(dnx * this.backingW * ps.mant, ps.exp);
@@ -1330,6 +1469,12 @@ export class BrotComputerApp implements BrotComputerController {
       this.centerReQ -= doubleExpToQ736(dnx * this.backingW * ps.mant, ps.exp);
       const imSign = this.family === "burning_ship" ? -1 : 1;
       this.centerImQ += doubleExpToQ736(imSign * dny * this.backingH * ps.mant, ps.exp);
+    }
+    if (this.dyadicChart.depth > 0) {
+      const norm = normalizeDyadicPoint(this.dyadicChart, this.centerReQ, this.centerImQ);
+      this.dyadicChart = norm.chart;
+      this.centerReQ = norm.localReQ;
+      this.centerImQ = norm.localImQ;
     }
     this.commitStateOp(true);
     this.computer.noteInput();
@@ -1486,6 +1631,10 @@ export class BrotComputerApp implements BrotComputerController {
     };
 
     for (let i = 0; i < STATE_WORDS; i++) mix(this.curState[i]);
+    if (this.dyadicChart.depth > 0) {
+      const cw = serializeChartDescriptor(this.dyadicChart);
+      for (let i = 0; i < cw.length; i++) mix(cw[i]);
+    }
     if((this.simStep|0)!==this.simStep)mix(Math.floor(this.simStep/4294967296));
     if (isMetropolisFamily(this.family)) {
       mix(this.pool.metropolisSamples);
@@ -1507,7 +1656,7 @@ export class BrotComputerApp implements BrotComputerController {
     return isMetropolisFamily(this.family)
       ? "metropolis"
       : this.log10Zoom<=1.75 ? "double"
-      : this.family==="mandelbrot" ? "perturbation_bla" : "perturbation";
+      : "perturbation_bla";
   }
 
   private dockSnapshot(): BrotDockSnapshot {
@@ -1529,9 +1678,10 @@ export class BrotComputerApp implements BrotComputerController {
   getSnapshot(): BrotComputerSnapshot {
     // Capture the exact values for this observation. The required decimal
     // precision changes with depth even when the anchor stays fixed.
-    const {centerReQ,centerImQ,log10Zoom}=this,nested=this.nested();
+    const {centerReQ,centerImQ,log10Zoom,dyadicChart}=this,nested=this.nested();
     const center=nested?this.basis(centerReQ,centerImQ,log10Zoom):undefined;
     const digits=Math.max(24,Math.ceil(Math.max(0,log10Zoom))+30);
+    const exactCenter = dyadicChart.depth > 0 ? exactFromChart(dyadicChart, centerReQ, centerImQ) : null;
     const lmList = CURATED_LANDMARKS[this.family];
     const lm = lmList[this.landmarkIndex] ?? lmList[0];
 
@@ -1560,8 +1710,8 @@ export class BrotComputerApp implements BrotComputerController {
       palette: this.palette,
       paletteIndex: paletteIndexOf(this.palette),
 
-      get centerRe(){return coordinate(true,centerReQ,log10Zoom,digits,nested,center?.re);},
-      get centerIm(){return coordinate(false,centerImQ,log10Zoom,digits,nested,center?.im);},
+      get centerRe(){return exactCenter ? exactToDecimalString(exactCenter.re, exactCenter.qBits, digits) : coordinate(true,centerReQ,log10Zoom,digits,nested,center?.re);},
+      get centerIm(){return exactCenter ? exactToDecimalString(exactCenter.im, exactCenter.qBits, digits) : coordinate(false,centerImQ,log10Zoom,digits,nested,center?.im);},
       log10Zoom: this.log10Zoom,
       diving: this.dive!==null,
       zoomLabel: formatZoomLabel(this.log10Zoom),
@@ -1649,8 +1799,18 @@ export class BrotComputerApp implements BrotComputerController {
     }
     if(d.previousLog===this.log10Zoom&&target===d.targetX)return input;
     const log=v!.ex.br_hold_display(v!.reg,this.computer.untilNextTick());
-    const a=this.family==="mandelbrot"?widen(d.anchor,log):this.powerKind()?powerWiden(d.anchor,log,this.signedVisit):d.anchor;
-    const relative=this.basis(a.re,a.im,a.log);
+    const anchorChart = d.anchor.chart ?? (this.dyadicChart.depth > 0 ? this.dyadicChart : emptyChart());
+    const a = (anchorChart.depth === 0 && this.dyadicChart.depth === 0)
+      ? (this.family==="mandelbrot"?widen(d.anchor,log):this.shipReturn()?powerWiden(d.anchor,log,this.signedVisit):d.anchor)
+      : d.anchor;
+    const relative = (anchorChart.depth === 0 && this.dyadicChart.depth === 0) ? this.basis(a.re,a.im,a.log) : undefined;
+    const wantDepth = relative ? 0 : targetChartDepth(log);
+    if (wantDepth > 0 || anchorChart.depth > 0 || this.dyadicChart.depth > 0) {
+      const recharted = rechartDyadicPoint(anchorChart, a.re, a.im, wantDepth);
+      const [dx, dy] = this.offsetAt(target, d.y, log, false, recharted.chart.dyadicExp);
+      const placed = normalizeDyadicPoint(recharted.chart, recharted.localReQ - dx, recharted.localImQ - dy);
+      return { ...input, centerReQ: placed.localReQ, centerImQ: placed.localImQ, log10Zoom: log, dyadicChart: placed.chart };
+    }
     const [dx,dy]=this.offsetAt(target,d.y,log,!!relative);
     const re=(relative?rechart(a.re,relative.re,a.log,log,this.lift()):a.re)-dx;
     const im=(relative?rechart(a.im,relative.im,a.log,log,this.lift()):a.im)-dy;
@@ -1678,6 +1838,7 @@ export class BrotComputerApp implements BrotComputerController {
       metroSeedBase: this.metroSeedBase,
       isInteractive,
       isAnimating,
+      dyadicChart: this.dyadicChart,
     };
   }
 
@@ -1693,8 +1854,10 @@ export class BrotComputerApp implements BrotComputerController {
     if(!this.canAppend()){this.dive=null;return;}
     const pose=this.displayInput(true,false,releaseX);
     this.dive=null;
+    const nextChart = pose.dyadicChart ?? this.dyadicChart;
     if (pose.log10Zoom===this.log10Zoom && pose.centerReQ===this.centerReQ &&
-        pose.centerImQ===this.centerImQ) return;
+        pose.centerImQ===this.centerImQ && nextChart.depth===this.dyadicChart.depth) return;
+    this.dyadicChart = nextChart;
     this.centerReQ=pose.centerReQ;
     this.centerImQ=pose.centerImQ;
     this.log10Zoom=pose.log10Zoom;

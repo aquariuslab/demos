@@ -5,13 +5,16 @@
 #include <stddef.h>
 
 #define BROT_UNIFORM_SLOTS     64
-#define BROT_BIG_LIMBS         24    /* Q32.736 fixed-point: 1 int limb + 23 frac limbs (~221 decimal digits) */
+#define BROT_BIG_LIMBS         24    /* Local child-chart Q32.736 window; parent boundaries sealed every 128 bits */
 #define BROT_BIG_WORDS         (BROT_BIG_LIMBS + 1) /* [0]=sign (0/1), [1..24]=limbs */
-#define BROT_REF_MAX_LEN       8192
+#define BROT_PAGE_STEPS        1024  /* Pass H bounded streaming page length */
+#define BROT_RING_PAGES        8     /* 8 resident 1024-step Pass H pages inside constant slab */
+#define BROT_REF_MAX_LEN       (BROT_PAGE_STEPS * BROT_RING_PAGES) /* 8192 resident slots */
 #define BROT_BLA_MIN_STEP      8
 #define BROT_BLA_LEVELS        11    /* steps: 8, 16, 32, ..., 8192 */
-#define BROT_BLA_MAX_NODES     2048  /* 1024 + 512 + ... + 1 = 2047 <= 2048 */
+#define BROT_BLA_MAX_NODES     2048  /* fine BLA + 1024-step Pass H super-BLA inside constant slab */
 #define BROT_BLA_NODE_BYTES    56    /* 5 f64 (40 B) + 4 i32 (16 B) */
+#define BROT_PAGE_BLA_MAX      512   /* up to 512 x 1024 = 524,288+ streamed steps in constant slab */
 
 typedef enum {
     BROT_FAM_MANDELBROT   = 0,
@@ -86,6 +89,11 @@ float    *ss_brot_density_ptr(uint32_t float_count);
 uint32_t  ss_brot_working_slab_bytes(void);
 
 uint32_t  ss_brot_build_ref_bla(int32_t family, int32_t max_iter);
+uint32_t  ss_brot_ingest_ref_page(int32_t family, int32_t page_idx, int32_t page_len, int32_t is_final);
+uint32_t  ss_brot_load_dyn_page(int32_t page_idx, int32_t page_len);
+int32_t   ss_brot_missed_page(void);
+uint32_t  ss_brot_total_ref_len(void);
+void      ss_brot_sync_paged_meta(int32_t total_len, int32_t dyn_page, int32_t tail_page, int32_t page_bla_cnt, int32_t bla_mode);
 void      ss_brot_prepare_scene(void);
 uint32_t  ss_brot_render_rows(int32_t y0, int32_t y1, uint32_t *rgba_out);
 uint32_t  ss_brot_last_glitch_rebases(void);

@@ -26,6 +26,27 @@ typedef int64_t BrTime;
 #define BR_REL UINT32_C(0x04000000)
 #define BR_TAG UINT32_C(0xe0000000)
 #define BR_WIDE UINT32_C(0x80000000)
+#define BR_CHART UINT32_C(0xc0000000)
+#define BR_CHART_CAP 512u
+#define BR_CHART_MAGIC UINT32_C(0x44434854)
+
+/* Reversible child-chart descriptor bound to the live visit port.
+   Holds the active serialized 128-bit parent boundary seal stack (depth 0 => 4 words). */
+static BWord br_chart_buf[BR_CHART_CAP];
+static BWord br_chart_next[BR_CHART_CAP];
+static BWord br_chart_origin[BR_CHART_CAP];
+static BWord br_chart_len = 4u;
+static BWord br_chart_origin_len = 4u;
+
+SS_EXPORT BWord *br_visit_chart_ptr(void){return br_chart_buf;}
+SS_EXPORT BWord *br_visit_chart_next_ptr(void){return br_chart_next;}
+SS_EXPORT BWord br_visit_chart_len(void){return br_chart_len;}
+SS_EXPORT int br_visit_chart_load(const BWord *src,BWord len){
+    if(len<4u || len>BR_CHART_CAP || src[0]!=BR_CHART_MAGIC || src[1]!=1u)return 0;
+    for(BWord i=0;i<BR_CHART_CAP;i++)br_chart_buf[i]=i<len?src[i]:0u;
+    br_chart_len=len;
+    return 1;
+}
 static inline BrTime br_join(BWord lo,BWord hi){
     return (BrTime)(int32_t)hi*INT64_C(4294967296)+lo;
 }
@@ -61,6 +82,10 @@ SS_EXPORT void br_visit_init(BWord *v,BWord *r){
     v[B_END]=v[B_START]=r[B_CLOCK];
     v[B_HI_AT]=v[B_HI_START]=v[B_HI_END]=br_hi((int32_t)r[B_CLOCK]);
     for(unsigned i=0;i<B_WORDS;i++)r[2*B_WORDS+i]=r[i];
+    for(BWord i=0;i<BR_CHART_CAP;i++)br_chart_buf[i]=br_chart_origin[i]=br_chart_next[i]=0u;
+    br_chart_buf[0]=br_chart_origin[0]=BR_CHART_MAGIC;
+    br_chart_buf[1]=br_chart_origin[1]=1u;
+    br_chart_len=br_chart_origin_len=4u;
 }
 /* A deterministic phase interval keeps the exact seed and endpoint.
    Its logical coordinate is (seed,n), hence n -> n+1 has an inverse even
@@ -112,9 +137,9 @@ static inline BWord br_budget(double z,BWord iter,BWord family){
         BWord b=128u+64u*(BWord)__builtin_ceil(z>1.75?(z-1.75)/4.:0.);
         return b>iter?b:iter;
     }
-    if(z>=1244.)return 100000;
-    BWord b=(BWord)__builtin_ceil((512.+(z>0.?z:0.)*80.)/256.)*256u;
-    if(b>100000)b=100000;
+    double raw=512.+(z>0.?z:0.)*80.;
+    if(raw>2147483392.)raw=2147483392.;
+    BWord b=(BWord)__builtin_ceil(raw/256.)*256u;
     return b>iter?b:iter;
 }
 /* Exact first-return map of ((phase+.025) % (2*Math.PI)) in binary64.
@@ -417,6 +442,25 @@ static inline BWord br_prefix(BWord *v,const BWord *r){
     return off;
 }
 static inline void br_xor(BWord *r,const BWord *edge){
+    if(br_tag(edge)==BR_CHART){
+        br_chart_len^=edge[B_DATA];
+        BWord pairs=edge[B_DATA+1];
+        unsigned pos=B_DATA+2;
+        for(unsigned k=0;k<3;k++){
+            BWord mask=edge[B_MASK+k]&(k==2?7u:0xffffffffu);
+            while(mask){
+                unsigned j=32*k+(unsigned)__builtin_ctz(mask);
+                r[j]^=edge[pos++];
+                mask&=mask-1;
+            }
+        }
+        for(BWord p=0;p<pairs;p++){
+            BWord idx=edge[pos++];
+            BWord val=edge[pos++];
+            if(idx<BR_CHART_CAP)br_chart_buf[idx]^=val;
+        }
+        return;
+    }
     if(br_flight(edge)){
         if(br_glide(edge)){
             br_project(r,edge+B_ANCHOR,edge,br_read(edge+B_SEED),BR_XOR,0);
@@ -507,6 +551,63 @@ SS_EXPORT int br_visit_commit(BWord *v,BWord *r,BWord capacity){
     br_move(v,r,br_at(v,r)+1);
     v[B_TIP]=v[B_HEAD];br_publish(v,r);v[B_REDO]=0;
     return delta!=0;
+}
+SS_EXPORT BWord br_visit_need_chart(const BWord *v,BWord next_len){
+    BWord span=next_len>br_chart_len?next_len:br_chart_len;
+    if(span>BR_CHART_CAP)span=BR_CHART_CAP;
+    return v[B_USED]+B_MAX_NEW+2u+2u*span;
+}
+SS_EXPORT int br_visit_commit_chart(BWord *v,BWord *r,BWord capacity,BWord next_len){
+    if(next_len<4u || next_len>BR_CHART_CAP || br_chart_next[0]!=BR_CHART_MAGIC || br_chart_next[1]!=1u)return -3;
+    BWord span=next_len>br_chart_len?next_len:br_chart_len;
+    if(capacity<v[B_USED]+B_MAX_NEW+2u+2u*span)return -1;
+    if(r[B_WORDS+B_CLOCK]!=r[B_CLOCK]+1u)return -2;
+    BrTime now=br_at(v,r);
+    if(now>=BR_LIMIT)return -2;
+    const int prior=now<br_start(v);
+    if(prior||br_at(v,r)!=br_tip(v)||v[B_REDO])
+        br_save(v,v[B_TIP],br_tip(v),br_start(v));
+    if(prior){
+        v[B_HEAD]=0;
+        br_edge(v,r+2*B_WORDS,r,now);
+        v[B_START]=r[B_CLOCK];v[B_HI_START]=v[B_HI_AT];
+    }
+    if(!prior)v[B_HEAD]=br_prefix(v,r);
+    BWord off=v[B_USED],*e=v+off;
+    e[B_MASK]=e[B_MASK+1]=e[B_MASK+2]=0;
+    e[B_DATA]=br_chart_len^next_len;
+    unsigned pos=B_DATA+2;
+    for(unsigned j=0;j<B_CLOCK;j++){
+        BWord x=r[j]^r[B_WORDS+j];
+        if(x){
+            e[B_MASK+j/32]|=1u<<(j%32);
+            e[pos++]=x;
+        }
+    }
+    BWord pairs=0u;
+    for(BWord i=0;i<span;i++){
+        BWord a=i<br_chart_len?br_chart_buf[i]:0u;
+        BWord b=i<next_len?br_chart_next[i]:0u;
+        BWord x=a^b;
+        if(x){
+            e[pos++]=i;
+            e[pos++]=x;
+            pairs++;
+        }
+    }
+    e[B_DATA+1]=pairs;
+    if(pos==B_DATA+2 && e[B_DATA]==0u){
+        br_move(v,r,now+1);
+        v[B_TIP]=v[B_HEAD];br_publish(v,r);v[B_REDO]=0;
+        return 0;
+    }
+    e[B_MASK+2]|=BR_CHART;
+    br_set_stop(e,now+1);e[B_PARENT]=v[B_HEAD];e[B_FORWARD]=0;
+    v[B_HEAD]=off;v[B_USED]+=pos;v[B_EDGES]++;
+    br_xor(r,e);
+    br_move(v,r,now+1);
+    v[B_TIP]=v[B_HEAD];br_publish(v,r);v[B_REDO]=0;
+    return 1;
 }
 /* The browser composes an absolute zoom through its gesture anchor.
    On inversion from great depth the ordered subtraction and addition
@@ -702,15 +803,21 @@ SS_EXPORT double br_hold_slide(const BWord *r,double x,double y,double left,doub
     hold_target=br_hold_x(x,left,width);
     volatile double z=br_read(r+50);hold_previous=z;
     hold_anchor=anchor;hold_limit=limit;
-    hold_raw=br_clip(-.6,hold_previous+speed/60.,limit);
+    double raw=hold_previous+speed/60.;
+    if(raw<-.6)raw=-.6;
+    if(raw>limit)raw=limit;
+    hold_raw=raw;
     double delta=hold_raw-anchor;
     return __builtin_fabs(delta)>280.?0.:delta;
 }
 // the browser supplies only the rounding of log10(10**delta) on that
-// engine. larger spans take the original direct path without a power.
+// engine. larger spans take the direct unbounded path without overflow.
 SS_EXPORT double br_hold_arrive(double rounded){
-    return __builtin_fabs(hold_raw-hold_anchor)>280.?hold_raw:
-           br_clip(-.6,hold_anchor+rounded,hold_limit);
+    if(__builtin_fabs(hold_raw-hold_anchor)>280.)return hold_raw;
+    double v=hold_anchor+rounded;
+    if(v<-.6)v=-.6;
+    if(v>hold_limit)v=hold_limit;
+    return v;
 }
 SS_EXPORT double br_hold_display(const BWord *r,double remaining_ms){
     double z=br_read(r+50),part=br_clip(0.,remaining_ms*.06,1.);
@@ -877,6 +984,8 @@ SS_EXPORT int br_visit_open(BWord *v,BWord *r,BWord ticket,BWord capacity){
     v[B_START]=p[B_SAVED_START];v[B_END]=p[B_SAVED_END];
     v[B_HI_START]=br_hi(br_saved_time(p,1));v[B_HI_END]=br_hi(br_saved_time(p,0));
     for(unsigned j=0;j<B_CLOCK;j++)r[j]=r[2*B_WORDS+j];
+    for(BWord i=0;i<BR_CHART_CAP;i++)br_chart_buf[i]=i<br_chart_origin_len?br_chart_origin[i]:0u;
+    br_chart_len=br_chart_origin_len;
     for(BWord at=v[B_HEAD];at;at=v[at+B_PARENT])br_xor(r,v+at);
     br_move(v,r,br_tip(v));
     return 1;

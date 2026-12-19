@@ -7,6 +7,11 @@ uniform highp uvec3 materialKey;
 uniform highp sampler2D plane0;
 out vec4 pixel;
 vec2 cmul(vec2 a,vec2 b){return vec2(a.x*b.x-a.y*b.y,a.x*b.y+a.y*b.x);}
+vec2 sgn1(vec2 z){return vec2(z.x>=0.?1.:-1.,z.y>=0.?1.:-1.);}
+vec2 shipFoldDeriv(vec2 z){
+  float eps=max(1.e-30,.0144*dot(z,z));
+  return z/sqrt(z*z+vec2(eps));
+}
 int addressOf(int i){
   int cut=int(u[23].z);
   if(cut>9 && i>=9)return i<cut?7+((i-7)&1):i-cut+9;
@@ -96,15 +101,18 @@ vec3 lightCloud(vec2 z,float n,float lm,float d,float w,vec2 normal){
   if(l>0.)light+=star(c*vec2(2.,1.),spacing/vec2(2.,1.),n+113.,1.04)*l*seam;
   return light;
 }
-vec3 silver(vec2 z,vec2 deriv,float n,float gain){
+vec3 silver(vec2 z,vec2 deriv,float n,float log2Gain){
   float lm=log(max(1.00001,length(z)));
-  float d=.94*lm*length(z)/max(1.e-32,length(deriv)*gain);
+  float dm=max(abs(deriv.x),abs(deriv.y));
+  vec2 dnorm=dm>0.?deriv/dm:vec2(0.);
+  float dlen=dm>0.?length(dnorm)*exp2(clamp(log2(dm)+log2Gain,-106.,106.)):0.;
+  float d=.94*lm*length(z)/max(1.e-32,dlen);
   float nu=n+1.-order(lm);
   float w=exp(-max(0.,nu-u[4].x)/u[4].y);
   float edge=1./(1.+pow(d*(u[0].x==3.?3.:2.),2.4));
   float energy=u[3].y;
   float glow=1./(1.+d*.31+.004*d*d);
-  vec2 normal=normalize(cmul(z,vec2(deriv.x,-deriv.y)/max(1.,max(abs(deriv.x),abs(deriv.y)))));
+  vec2 normal=dm>0.?normalize(cmul(z,vec2(dnorm.x,-dnorm.y))):vec2(1.,0.);
   // A derivative gives the outward normal to an equipotential even
   // when the centre itself is below the fragment precision.
   float phase=u[3].z;
@@ -201,7 +209,7 @@ vec3 silver(vec2 z,vec2 deriv,float n,float gain){
 float foldChange(float a,float d,float scale){
   if(a==0.)return abs(d);
   float h=a<0.?-d:d;
-  if(abs(a)+h*scale>=0.)return h;
+  if(scale<=0. || abs(a)+h*scale>=0.)return h;
   return -h-2.*abs(a)/scale;
 }
 vec2 reciprocal(vec2 a){
@@ -417,7 +425,7 @@ vec3 basins(vec2 pos,vec2 point,int limit){
       vec2 f=(vec2(degree-1.,0.)-cmul(a+z,u2))/degree;
       delta=cmul(f,delta)+(nova?pos*u[3].w*exp2(base-expnt):vec2(0.));
       float mag=max(abs(delta.x),abs(delta.y));
-      if(mag>64. && expnt<0.){
+      if(mag>0. && (mag>64. || mag<.015625) && expnt<0.){
         float inc=min(-expnt,floor(log2(mag)));
         delta*=exp2(-inc);expnt+=inc;
       }
@@ -547,7 +555,7 @@ int shipGuard(vec2 pos,int limit,out vec2 z,out vec2 dz,out vec2 dy){
   Ship dx=shipAdd(shipMul(shipRead(16),x),shipMul(shipRead(20),y));
   Ship di=shipAdd(shipMul(shipRead(18),x),shipMul(shipRead(22),y));
   int e=int(u[25].z);
-  ivec2 side=ivec2(sign(u[24].xy));
+  ivec2 side=ivec2(sgn1(u[24].xy));
   dz=u[6].xy*exp2(u[5].y);dy=u[6].zw*exp2(u[5].y);
   if(u[27].y>0.){
     Ship a=Ship(ivec4(0,u[5].zw,0),ivec4(0));
@@ -580,7 +588,7 @@ int shipGuard(vec2 pos,int limit,out vec2 z,out vec2 dz,out vec2 dy){
       int at=5*min(i-int(u[29].y),int(u[4].w)-1);
       r=shipSampleWord(at+1);s=shipSampleWord(at+3);
       fixedPoint=shipSample(at).xy;
-      side=ivec2(sign(fixedPoint));orient=side.x*side.y;
+      side=ivec2(sgn1(fixedPoint));orient=side.x*side.y;
     }
     if(max(abs(dx.a.x),abs(di.a.x))>=512){
       dx=shipDown(dx,1);di=shipDown(di,1);e--;
@@ -589,9 +597,10 @@ int shipGuard(vec2 pos,int limit,out vec2 z,out vec2 dz,out vec2 dy){
     Ship q=shipDown(dx,e),w=shipDown(di,e);
     z=fixedPoint+vec2(shipValue(q),shipValue(w));
     if(dot(z,z)>4.)return i;
-    if(any(notEqual(ivec2(sign(z)),side)))break;
+    if(any(notEqual(ivec2(sgn1(z)),side)))break;
     if(i>=int(u[5].x)){
-      dz=cmul(2.*abs(z),sign(z)*dz);dy=cmul(2.*abs(z),sign(z)*dy);
+      vec2 fd=shipFoldDeriv(z);
+      dz=cmul(2.*abs(z),fd*dz);dy=cmul(2.*abs(z),fd*dy);
     }
     Ship p=shipSum(shipSign(r,2),q),v=shipSum(shipSign(s,2),w);
     Ship a=shipMul(p,dx),b=shipMul(v,di);
@@ -604,9 +613,10 @@ int shipGuard(vec2 pos,int limit,out vec2 z,out vec2 dz,out vec2 dy){
   for(;i<limit;i++){
     z=vec2(shipValue(x),shipValue(y));
     if(dot(z,z)>4.)break;
-    vec2 h=sign(z);
+    vec2 h=sgn1(z);
     if(i>=int(u[5].x)){
-      dz=cmul(2.*abs(z),h*dz);dy=cmul(2.*abs(z),h*dy);
+      vec2 fd=shipFoldDeriv(z);
+      dz=cmul(2.*abs(z),fd*dz);dy=cmul(2.*abs(z),fd*dy);
     }
     Ship a=shipMul(shipSum(x,y),shipSub(x,y));
     Ship b=shipMul(x,y);
@@ -624,7 +634,7 @@ void main(){
   vec2 z=vec2(0),dz=vec2(0),dy=vec2(0);
   if(family==7){pixel=vec4(basins(pos,c,limit),1.);return;}
   int i=0;
-  float exponent=u[23].x;
+  float exponent=u[23].x,derivExp=0.;
   if(family==4){z=c;c=u[2].zw;dz=vec2(stepPx,0);}
   if(family==0 && u[1].z<3.){
     float q=dot(c-vec2(.25,0),c-vec2(.25,0));
@@ -639,18 +649,18 @@ void main(){
     vec4 a=vec4(u[6].xy,u[7].xy),b=vec4(u[6].zw,u[7].zw);
     vec4 delta=k*add2(mul2(a,vec4(p.x,0.,p.z,0.)),mul2(b,vec4(p.y,0.,p.w,0.)));
     vec4 r=u[24];
-    vec2 s=sign(r.xy);
+    vec2 s=sgn1(r.xy);
     dz=k*a.xy;dy=k*b.xy;exponent=0.;
     bool refineShip=false;
     for(i=int(u[5].x);i<limit;i++){
       if(u[4].w>1.5){
         r=shipSample(5*min(i-int(u[29].y),int(u[4].w)-1));
-        s=sign(r.xy);
+        s=sgn1(r.xy);
       }
       z=add2(r,delta).xy;
       if(dot(z,z)>4.)break;
-      vec2 h=sign(z);
-      dz=cmul(2.*abs(z),h*dz);dy=cmul(2.*abs(z),h*dy);
+      vec2 h=sgn1(z),fd=shipFoldDeriv(z);
+      dz=cmul(2.*abs(z),fd*dz);dy=cmul(2.*abs(z),fd*dy);
       vec4 change=add2(h.xyxy*delta,(h-s).xyxy*r);
       delta=mul2(add2(2.*s.xyxy*r,change),change);
       if(max(max(abs(dz.x),abs(dz.y)),max(abs(dy.x),abs(dy.y)))>1048576.){
@@ -684,8 +694,8 @@ void main(){
         j=0;ref=vec2(0.);
       }
       if(family==3){
-        vec2 f=sign(z+vec2(1.e-30));
-        dz*=f;dy*=f;
+        vec2 fd=shipFoldDeriv(z);
+        dz*=fd;dy*=fd;
         delta=vec2(foldChange(ref.x,delta.x,scale),foldChange(ref.y,delta.y,scale));
         ref=abs(ref);z=abs(z);
       }else if(family==5){
@@ -704,7 +714,7 @@ void main(){
       if(family!=6)dy=cmul(d,dy)+vec2(0.,stepLocal);
       if(last>0)j++;else delta+=c/scale;
       if(max(max(abs(dz.x),abs(dz.y)),max(abs(dy.x),abs(dy.y)))>1.e14){
-        dz*=1.e-5;dy*=1.e-5;
+        dz*=1.5258789e-5;dy*=1.5258789e-5;derivExp+=16.;
       }
       if(exponent<0. && max(abs(delta.x),abs(delta.y))>=4096.){
         float r=min(12.,-exponent);
@@ -838,8 +848,8 @@ void main(){
         if(dot(e,e)<u[31].z){pixel=vec4(0,0,0,1);return;}
       }
       if(family==3){
-        dy*=sign(z+vec2(1.e-30));
-        dz*=sign(z+vec2(1.e-30));
+        vec2 fd=shipFoldDeriv(z);
+        dy*=fd;dz*=fd;
         z=abs(z);
       }else if(family==5){z.y=-z.y;dz.y=-dz.y;dy.y=-dy.y;}
       vec2 d=2.*z, f=cmul(z,z);
@@ -856,8 +866,8 @@ void main(){
     for(i=0;i<limit;i++){
       if(dot(z,z)>4.)break;
       if(family==3){
-        dy*=sign(z+vec2(1.e-30));
-        dz*=sign(z+vec2(1.e-30));
+        vec2 fd=shipFoldDeriv(z);
+        dy*=fd;dz*=fd;
         z=abs(z);
       }else if(family==5){z.y=-z.y;dz.y=-dz.y;dy.y=-dy.y;}
       vec2 d=2.*z, f=cmul(z,z);
@@ -886,18 +896,18 @@ void main(){
   else{
     // Bring the tangent columns into physical-pixel units.
     if(family!=4 && exponent!=0.){
-      float k=exp2(exponent);dz*=k;dy*=k;exponent=0.;
+      derivExp+=exponent;exponent=0.;
     }
     // Continue to a common potential for the active map. A radius-two
     // cutoff in the colour path used to draw its own circular bands.
     for(int k=0;k<8;k++){
       if(dot(z,z)>=(family==6?1.e8:1.e12))break;
       if(max(max(abs(dz.x),abs(dz.y)),max(abs(dy.x),abs(dy.y)))>1.e13){
-        dz*=1.e-5;dy*=1.e-5;
+        dz*=1.5258789e-5;dy*=1.5258789e-5;derivExp+=16.;
       }
       if(family==3){
-        vec2 f=sign(z+vec2(1.e-30));
-        dz*=f;dy*=f;z=abs(z);
+        vec2 fd=shipFoldDeriv(z);
+        dz*=fd;dy*=fd;z=abs(z);
       }else if(family==5){z.y=-z.y;dz.y=-dz.y;dy.y=-dy.y;}
       vec2 d=2.*z,f=cmul(z,z);
       if(family==6){
@@ -914,8 +924,12 @@ void main(){
       // gradient back through both columns of the real Jacobian.
       vec2 axis=normalize(z);
       vec2 g=vec2(dot(axis,dz),dot(axis,dy));
-      dz=cmul(axis,vec2(g.x,-g.y));
+      float jn=sqrt(.5*(dot(dz,dz)+dot(dy,dy)));
+      float gl=length(g);
+      float denom=max(gl,jn*.45);
+      vec2 gdir=gl>0.?g/gl:vec2(1.,0.);
+      dz=cmul(axis,vec2(gdir.x,-gdir.y))*denom;
     }
   }
-  pixel=vec4(silver(z,dz,float(shadeIt),exp2(exponent)),1.);
+  pixel=vec4(silver(z,dz,float(shadeIt),derivExp+exponent),1.);
 }

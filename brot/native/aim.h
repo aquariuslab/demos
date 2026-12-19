@@ -7,13 +7,14 @@ static EvalResult aim_pixel(double x,double y){
     double s=ss_ldexp(m,exp);
     double a=u[U_CENTER_RE]+x*s, b=u[U_CENTER_IM]+y*s;
     int ref=u[U_USE_PERTURB]!=0.;
+    int fexp=(u[U_LOG10_ZOOM]>115. || exp<-380 || g_total_ref_len>BROT_REF_MAX_LEN)?1:0;
     switch((int)u[U_FAMILY]){
     case BROT_FAM_JULIA:
-        return eval_julia(a,b,u[U_JULIA_RE],u[U_JULIA_IM],s,limit,x,y,ref);
-    case BROT_FAM_TRICORN: return ref?power_orbit(x,y,s,2,limit):eval_tricorn(a,b,s,limit);
-    case BROT_FAM_MULTIBROT: return ref?power_orbit(x,y,s,(int)u[U_POWER],limit):eval_multibrot(a,b,s,(int)u[U_POWER],limit);
+        return eval_julia(a,b,u[U_JULIA_RE],u[U_JULIA_IM],m,exp,limit,x,y,ref,fexp);
+    case BROT_FAM_TRICORN: return ref?power_orbit(x,y,m,exp,2,limit,fexp):eval_tricorn(a,b,s,limit);
+    case BROT_FAM_MULTIBROT: return ref?power_orbit(x,y,m,exp,(int)u[U_POWER],limit,fexp):eval_multibrot(a,b,s,(int)u[U_POWER],limit);
     case BROT_FAM_BURNING_SHIP: return ref
-        ?eval_burning_ship_perturb(x,y,m,exp,limit):eval_burning_ship_double(a,b,s,limit);
+        ?eval_burning_ship_perturb(x,y,m,exp,limit,fexp):eval_burning_ship_double(a,b,s,limit);
     case BROT_FAM_NEWTON:{
         EvalResult e={0};
         const int nova=(int)u[U_NOVA_FLAG];
@@ -24,7 +25,7 @@ static EvalResult aim_pixel(double x,double y){
         if(nova)e.d_px=q.reach>0.?.45/q.reach:1.e9;
         return e;
     }
-    default: return ref?eval_mandelbrot_perturb(x,y,m,exp,limit,u[U_LOG10_ZOOM]>115)
+    default: return ref?eval_mandelbrot_perturb(x,y,m,exp,limit,fexp)
                        :eval_mandelbrot_double(a,b,s,limit);
     }
 }

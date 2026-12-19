@@ -49,7 +49,8 @@ export class ParentDensity {
     private workers:Worker[],private memory:WebAssembly.Memory,
     work:number,receipt:number,session:number,private w:number,h:number,
     private seed:number,private specs:readonly Band[],private u:Float64Array,
-    private ctx:CanvasRenderingContext2D,private observe:Observer,private heads=0
+    private ctx:CanvasRenderingContext2D,private observe:Observer,private heads=0,
+    private filamentSheets?:Float64Array
   ){
     this.generation=session
     this.end=144/workers.length
@@ -125,7 +126,7 @@ export class ParentDensity {
     // A reset is queued behind the entire previous command stream,
     // including stale writers from the last gesture, on every worker.
     if(!this.wave){
-      await this.all(()=>({op:'open',uniforms:this.u}))
+      await this.all(()=>({op:'open',uniforms:this.u,filamentSheets:this.filamentSheets}))
       if(this.stopped)return
       this.ledger.fill(0)
       if(this.paired)await this.plan(1)
