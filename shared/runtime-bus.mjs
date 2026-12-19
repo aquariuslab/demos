@@ -87,9 +87,12 @@ export async function createAquariusRuntimeBus({
       for (let i = 0; i < DARKROOM_MATERIALS.length; i++) {
         llCore.setMaterial(i, DARKROOM_MATERIALS[i]);
       }
-      // Run initial vacuum settle frame so every observer enters N3a = 0 (SLEEP).
+      // Run initial vacuum settle frames so every observer enters N3a = 0 (SLEEP).
       const initActive = llCore.frameBegin(0);
       llCore.observe(initActive);
+      llCore.frameEnd();
+      const settleActive = llCore.frameBegin(0);
+      if (settleActive > 0) llCore.observe(settleActive);
       llCore.frameEnd();
       llCore.anchor();
     }
