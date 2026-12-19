@@ -1,3 +1,9 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/mark-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/mark.svg">
+  <img alt="demos" src="assets/mark.svg" width="112">
+</picture>
+
 # demos
 
 four reversible interactive instruments built on softspace, consolidated in one repository and served edge to edge on aquariuslab.org subdomains.
