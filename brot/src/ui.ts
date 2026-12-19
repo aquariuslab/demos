@@ -149,6 +149,12 @@ export function mountBrotUi(controller: BrotComputerController, mount: BrotUiMou
     setAttr("landmark", "aria-label", labelFor(specs.get("landmark")!, s));
     setAttr("palette", "data-palette", s.palette);
     setAttr("palette", "aria-label", labelFor(specs.get("palette")!, s));
+    controller.syncShellUi({
+      readout: reading.textContent ?? "",
+      guide: guide.textContent ?? "",
+      dock: `${s.family}|${s.landmarkId}|${s.palette}|${s.timeDirection}|${s.paused}`,
+      computerVisible: s.computerVisible,
+    });
   }
 
   function run(action: DockAction): void {

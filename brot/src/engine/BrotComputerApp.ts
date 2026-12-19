@@ -1,4 +1,10 @@
 import {powerKind,isShipPowerKind,powerOrigin,powerAcquire,powerSkip,powerLens,powerLoad,powerDescend,powerWiden} from "./powerMap";
+import {
+  acquireAquariusRuntimeBus,
+  type AquariusRuntimeBus,
+  type BrotLiquidLightWorld,
+  type SoftshellWorldBinding,
+} from "../../../shared/runtime-bus.mjs";
 import {densityOrigin,densityShift,densityOnset,holdDensity} from "./caustic";
 import {acquire} from "./branch";
 import {loadAddress,widen,descend,readCoordinate,returnEntry,opticalOrigin,atRoot,chart,coordinate,origin,onset,rechart,shift} from "./returnMap";
@@ -186,6 +192,12 @@ export interface BrotComputerController {
   resize(): void;
   getSnapshot(): BrotComputerSnapshot;
   waitForPlateReady(timeoutMs?: number, targetStage?: 1 | 2): Promise<boolean>;
+  syncShellUi(state: {
+    readout: string;
+    guide: string;
+    dock: string;
+    computerVisible: boolean;
+  }): void;
 }
 
 // =========================================================================
@@ -632,7 +644,19 @@ export class BrotComputerApp implements BrotComputerController {
 
   // 60 Hz fixed-timestep loop & FPS metrology
   // Keep the same display owner through hold, reentry and disposal.
-  private readonly display=window.__aquariusStage?.display;
+  private readonly stage=globalThis.window?.__aquariusStage;
+  private readonly display=this.stage?.display;
+  private runtimeBus: AquariusRuntimeBus | null = null;
+  private brotWorld: BrotLiquidLightWorld | null = null;
+  private shellWorld: SoftshellWorldBinding | null = null;
+  private lastFedFrame = -1;
+  private opticalSettled = true;
+  private pendingShellState: {
+    readout: string;
+    guide: string;
+    dock: string;
+    computerVisible: boolean;
+  } | null = null;
   private rafId = 0;
   private lastOpportunity=-1;
   private requestDisplay():void {
@@ -689,6 +713,44 @@ export class BrotComputerApp implements BrotComputerController {
     }
     window.addEventListener("resize", this.handleWindowResize, { passive: true });
     window.visualViewport?.addEventListener("resize", this.handleWindowResize, { passive: true });
+    if (typeof window !== "undefined") {
+      void this.initRuntimeBus();
+    }
+  }
+
+  private async initRuntimeBus(): Promise<void> {
+    const bus = await acquireAquariusRuntimeBus(this.stage, "./space");
+    if (!bus || this.disposed) return;
+    this.runtimeBus = bus;
+    bus.liquidlight.ensureLattice(this.backingW, this.backingH);
+    this.brotWorld = bus.liquidlight.createBrotWorld();
+    void this.brotWorld;
+    this.shellWorld = bus.shell.bindWorld({
+      program: "brot",
+      onRewind: () => {
+        if (!this.disposed) this.rewindSteps(1);
+      },
+    });
+    if (this.pendingShellState) {
+      this.syncShellUi(this.pendingShellState);
+    }
+  }
+
+  syncShellUi(state: {
+    readout: string;
+    guide: string;
+    dock: string;
+    computerVisible: boolean;
+  }): void {
+    this.pendingShellState = state;
+    if (!this.shellWorld) return;
+    const stateKey = `${state.readout}\n${state.guide}\n${state.dock}|${state.computerVisible}`;
+    this.shellWorld.sync(stateKey, {
+      readout: state.readout,
+      guide: state.guide,
+      dock: state.dock,
+      drawer: state.computerVisible,
+    });
   }
 
   private readonly handleWindowResize = (): void => {
@@ -884,6 +946,9 @@ export class BrotComputerApp implements BrotComputerController {
     window.visualViewport?.removeEventListener("resize", this.handleWindowResize);
     this.pool.dispose();
     this.computer.dispose();
+    this.shellWorld?.dispose();
+    this.shellWorld = null;
+    this.runtimeBus = null;
   }
 
   resize(): void {
@@ -931,6 +996,7 @@ export class BrotComputerApp implements BrotComputerController {
     if (changed) {
       this.pool.invalidateScene();
       this.computer.resize();
+      this.runtimeBus?.liquidlight.ensureLattice(backingW, backingH);
     }
     this.place(view);
   }
@@ -2067,6 +2133,27 @@ export class BrotComputerApp implements BrotComputerController {
         this.backingH,
         this.displayInput(isInteractive, isAnimating),view,
       );
+      if (this.runtimeBus) {
+        const rendered = this.pool.framesRendered;
+        if (rendered !== this.lastFedFrame) {
+          this.lastFedFrame = rendered;
+          const cx = this.backingW >> 1;
+          const cy = this.backingH >> 1;
+          const rx = Math.max(16, this.backingW >> 4);
+          const ry = Math.max(16, this.backingH >> 4);
+          this.runtimeBus.liquidlight.invalidateDeviceRect(
+            Math.max(0, cx - rx),
+            Math.max(0, cy - ry),
+            Math.min(this.backingW, cx + rx),
+            Math.min(this.backingH, cy + ry),
+          );
+          this.runtimeBus.liquidlight.stepFrame(1);
+          this.opticalSettled = false;
+        } else if (!moving && this.pool.isSettled && !this.opticalSettled) {
+          this.runtimeBus.liquidlight.stepFrame(0);
+          this.opticalSettled = true;
+        }
+      }
     }
     if (moving) {
       this.workSum+=performance.now()-began;
