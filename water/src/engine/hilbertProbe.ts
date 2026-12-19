@@ -34,8 +34,17 @@ function clampU16(v: number): number {
   return v <= 0 ? 0 : v >= 65535 ? 65535 : (v + 0.5) | 0;
 }
 
+let nativeHilbert48: ((qx: number, qy: number, qz: number) => bigint) | null = null;
+
+/** Bind native WASM pbit_hilbert48_encode for O(1) branchless 3D Hilbert keys. */
+export function bindNativeHilbert48(fn: ((qx: number, qy: number, qz: number) => bigint) | null): void {
+  nativeHilbert48 = fn;
+}
+
 /** Exact 48-bit Skilling 3D Hilbert curve index over 16-bit (x, y, z) lattice coordinates. */
 export function skillingHilbert3D48(xIn: number, yIn: number, zIn: number): bigint {
+  const fn = nativeHilbert48 ?? (globalThis as { __ssPbitHilbert48?: (qx: number, qy: number, qz: number) => bigint }).__ssPbitHilbert48;
+  if (fn) return fn(xIn & 0xffff, yIn & 0xffff, zIn & 0xffff);
   let x = xIn & 0xffff;
   let y = yIn & 0xffff;
   let z = zIn & 0xffff;

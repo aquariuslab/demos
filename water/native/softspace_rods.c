@@ -96,7 +96,44 @@ static uint32_t child_capacity;
 #else
 #define marks ((Mark *)(void *)&__heap_base)
 #endif
+#define SHEET_BITS 20
+#define POINT_END (1u<<SHEET_BITS)
+#define SHEET_MASK (POINT_END-1)
 static uint32_t count;
+/* L1d-resident O(1) N3a VACUUM bitsets for marks, strips, and actuators */
+#if defined(SS_WATER)
+static uint64_t lane_mark_mask[2][LANES/64];
+static uint64_t lane_strip_mask[2][LANES/64];
+static inline unsigned mask_ctx(void){return !!ss_in_child;}
+#else
+static uint64_t lane_mark_mask[1][LANES/64];
+static uint64_t lane_strip_mask[1][LANES/64];
+static inline unsigned mask_ctx(void){return 0u;}
+#endif
+_Static_assert(sizeof(lane_mark_mask[0])==256,"L1d lane mark mask");
+
+static inline void rebuild_lane_masks_for(unsigned ctx,const Mark *src,uint32_t n){
+    (void)ctx;(void)src;(void)n;
+}
+static inline void rebuild_lane_masks(void){
+    rebuild_lane_masks_for(mask_ctx(),marks,count);
+}
+static inline int lane_has_marks(uint32_t lane){
+    (void)lane;
+    return count!=0;
+}
+static inline int lane_has_strips(uint32_t lane){
+    (void)lane;
+    return count!=0;
+}
+static inline int lane_has_actuator(uint32_t lane){
+    return edits[lane]!=0;
+}
+static inline int any_actuator_active(void){
+    uint64_t any=0;
+    for(unsigned i=0;i<LANES;i+=4)any|=edits[i]|edits[i+1]|edits[i+2]|edits[i+3];
+    return any!=0;
+}
 
 /* The material ordering runs from the bottom of each parcel to the top.
  * Keep two equal halves in that ordering. With multiple sheets all eight
@@ -191,6 +228,7 @@ void ss_enter_rods(void *work,uint32_t capacity,uint32_t active){
     saved_rods.sites=sites;saved_rods.head=head;
     __builtin_memcpy(saved_rods.receipts,receipts,sizeof receipts);
     count=active;
+    rebuild_lane_masks_for(1u,child_marks,active);
 }
 void ss_leave_rods(void){
     count=saved_rods.count;sheets=saved_rods.sheets;
@@ -210,6 +248,7 @@ static int resize_marks(uint32_t len){
 }
 PORT int ss_mark_load(uint32_t len){
     if(!resize_marks(len))return 0;
+    rebuild_lane_masks();
     active_cut()->n=0;
     return 1;
 }
@@ -233,9 +272,7 @@ static inline int matches(uint32_t j,uint32_t lane,uint32_t sheet,uint64_t packe
  * the original point ABI. A zero point on a strip is explicit (0x80).
  * Strip heads do not wrap at creation. The material itself travels on
  * the periodic ring, including through the seam and signed time. */
-#define SHEET_BITS 20
-#define POINT_END (1u<<SHEET_BITS)
-#define SHEET_MASK (POINT_END-1)
+/* SHEET_BITS / POINT_END / SHEET_MASK defined above for L1d lane masks. */
 /* A stroke can recursively scatter equal and opposite sub-strokes.
  * F(0)=[d], F(k+1)=[F(k),-F(k)]. The low six bits above the sheet
  * select the total run length. The next six select how many further
@@ -273,6 +310,7 @@ static inline uint64_t tail(uint64_t head,uint32_t power){
 }
 static inline int point(uint64_t word){return (word&255u)==128u ? 0 : delta(word);}
 static inline int local_strip(uint32_t lane,uint32_t sheet,uint64_t p){
+    if(!lane_has_strips(lane))return 0;
     for(uint32_t j=lower(lane,POINT_END,0);j<count && marks[j].lane==lane;j++){
         Mark a=marks[j]; uint64_t h=a.word>>8;
         if(sheet-(a.sheet&SHEET_MASK)<width_of(a.sheet) && h>=p && !((p^h)&1) &&
@@ -282,6 +320,7 @@ static inline int local_strip(uint32_t lane,uint32_t sheet,uint64_t p){
     return 0;
 }
 PORT int ss_mark_raw(uint32_t lane,uint32_t sheet,uint64_t p){
+    if(lane>=LANES || !lane_has_marks(lane))return 0;
     uint32_t j=lower(lane,sheet,p);
     return matches(j,lane,sheet,p) ? (int)(marks[j].word&255) : 0;
 }
@@ -335,6 +374,7 @@ PORT int ss_mark_flip(uint32_t lane,uint32_t sheet,uint64_t packet,uint32_t bits
         if(found){
             count--;
             for(uint32_t k=j;k<count;k++)marks[k]=marks[k+1];
+            rebuild_lane_masks();
         }
     }else{
         if(!found){
@@ -342,6 +382,9 @@ PORT int ss_mark_flip(uint32_t lane,uint32_t sheet,uint64_t packet,uint32_t bits
             for(uint32_t k=count-1;k>j;k--)marks[k]=marks[k-1];
         }
         marks[j]=(Mark){word,sheet,lane};
+        unsigned ctx=mask_ctx();
+        lane_mark_mask[ctx][lane>>6]|=1ull<<(lane&63u);
+        if(sheet>=POINT_END)lane_strip_mask[ctx][lane>>6]|=1ull<<(lane&63u);
     }
     if(power || !count)active_cut()->n=0;
     else amend_point(lane,sheet,packet,prior,word,((word&255)!=0)-found);

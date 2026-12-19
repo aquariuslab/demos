@@ -1,3 +1,4 @@
+extern void ss_plate_n4_invalidate(void);
 /* softspace_vessel12_wasm.c — Pure-CPU Freestanding 12-Vessel Aquarius Computer Core
  *
  * Compiles both freestanding (--target=wasm32 -O3 -msimd128 -mbulk-memory -nostdlib -fno-builtin)
@@ -236,6 +237,9 @@ typedef struct {
     float u_min, u_max, v_min, v_max;
     float q_val;
     float bright;
+    /* Hoisted N6 per-frame invariants (0 recompute per pixel) */
+    float oc_x, oc_y, oc_z, c_quad;
+    float br_base, r_gain, swirl_f1, swirl_f2;
     int   visible;
 } ProjVessel;
 
@@ -365,7 +369,7 @@ SS_EXPORT double *ss_v12_flux_ptr(void) { return g_flux; }
 SS_EXPORT float  *ss_v12_flux_norm_ptr(void) { return g_flux_norm; }
 SS_EXPORT uint8_t *ss_v12_rgba_ptr(void) {
 #ifdef SS_WATER
-    ss_release_plates();
+    ss_release_plates(); ss_plate_n4_invalidate();
 #endif
     return g_rgba_slab;
 }
@@ -387,20 +391,7 @@ static inline float ss_fresnel(float cosi, float n) {
     return f0 + (1.0f - f0) * m2 * m2 * m;
 }
 
-static inline int ss_ray_ellipsoid(V3 ro, V3 rd, V3 c, V3 inv_r, float *t0, float *t1) {
-    V3 oc = { (ro.x - c.x) * inv_r.x, (ro.y - c.y) * inv_r.y, (ro.z - c.z) * inv_r.z };
-    V3 dd = { rd.x * inv_r.x, rd.y * inv_r.y, rd.z * inv_r.z };
-    float A = v3_dot(dd, dd);
-    float B = v3_dot(oc, dd);
-    float C = v3_dot(oc, oc) - 1.0f;
-    float disc = B * B - A * C;
-    if (disc <= 0.0f) return 0;
-    float s = ss_sqrt_f(disc);
-    float invA = 1.0f / A;
-    *t0 = (-B - s) * invA;
-    *t1 = (-B + s) * invA;
-    return (*t1 > 0.0f);
-}
+/* Ellipsoid ray intersection invariants (oc, c_quad) are hoisted per-frame in g_pv[12]. */
 
 /* Camera basis shared across rows in one band */
 typedef struct {
@@ -442,6 +433,8 @@ static void ss_v12_build_cam(
     out->H = H;
 
     /* Pre-project all 12 vessels and 12 channels into screen-space AABBs (N3a empty-space culling!) */
+    const float inv_rx = 1.0f / SS_R_VESSEL, inv_rz = 1.0f / SS_H_VESSEL;
+    const float phase_spin = (float)(g_sim_units * (SS_TWO_PI_D / 4500.0));
     for (int j = 0; j < 12; j++) {
         V3 c = { g_vessel_cx[j], g_vessel_cy[j], 0.0f };
         V3 rel = v3_sub(c, cam);
@@ -468,6 +461,15 @@ static void ss_v12_build_cam(
         g_pv[j].u_max = u1;
         g_pv[j].v_min = v0;
         g_pv[j].v_max = v1;
+        g_pv[j].oc_x = (cam.x - g_pv[j].cx) * inv_rx;
+        g_pv[j].oc_y = (cam.y - g_pv[j].cy) * inv_rx;
+        g_pv[j].oc_z = cam.z * inv_rz;
+        g_pv[j].c_quad = g_pv[j].oc_x * g_pv[j].oc_x + g_pv[j].oc_y * g_pv[j].oc_y + g_pv[j].oc_z * g_pv[j].oc_z - 1.0f;
+        g_pv[j].br_base = g_pv[j].bright * (0.85f + 0.45f * g_pulse);
+        g_pv[j].r_gain = (2.6f + 0.9f * g_pulse + 0.35f * g_pv[j].q_val) * (0.75f + 0.25f * g_pv[j].bright);
+        float sp_v = phase_spin + 0.15f * g_pv[j].q_val * 6.283185f + (float)j * 0.5235988f;
+        g_pv[j].swirl_f1 = -sp_v * 2.1f;
+        g_pv[j].swirl_f2 =  sp_v * 1.4f;
         g_pv[j].visible = (u1 >= 0.0f && u0 <= 1.0f && v1 >= 0.0f && v0 <= 1.0f);
     }
 
@@ -507,10 +509,10 @@ static void ss_v12_shade_vessel(
     const V3 p_in = v3_add(ro, v3_mul(rd, t0));
     const V3 q_in = v3_sub(p_in, vc);
 
-    /* Outward PMMA shell normal at entry */
-    V3 n = v3_norm((V3){ q_in.x / (SS_R_VESSEL * SS_R_VESSEL),
-                         q_in.y / (SS_R_VESSEL * SS_R_VESSEL),
-                         q_in.z / (SS_H_VESSEL * SS_H_VESSEL) });
+    /* Outward PMMA shell normal at entry (constant-reciprocal multiplies) */
+    const float inv_r2 = 1.0f / (SS_R_VESSEL * SS_R_VESSEL);
+    const float inv_h2 = 1.0f / (SS_H_VESSEL * SS_H_VESSEL);
+    V3 n = v3_norm((V3){ q_in.x * inv_r2, q_in.y * inv_r2, q_in.z * inv_h2 });
     float cosi = ss_clamp_f(-v3_dot(n, rd), 0.001f, 1.0f);
     float fr = ss_fresnel(cosi, 1.4936f);
     float Rs = 2.0f * fr / (1.0f + fr);
@@ -521,21 +523,21 @@ static void ss_v12_shade_vessel(
     float chord = ss_clamp_f((t1 - t0) * 0.45f, 0.05f, 1.4f);
     V3 pm = v3_sub(v3_add(ro, v3_mul(rd, t_mid)), vc);
     float rxy = ss_sqrt_f(pm.x * pm.x + pm.y * pm.y);
-    float rn = rxy / SS_R_VESSEL;
-    float zn = pm.z / SS_H_VESSEL;
+    float rn = rxy * (1.0f / SS_R_VESSEL);
+    float zn = pm.z * (1.0f / SS_H_VESSEL);
     float ang = ss_fast_atan2_f(pm.y, pm.x);
 
     /* Exact toroidal streamfunction u = r^2/(2 R^2), poloidal phase & 5-shell helical swirl */
-    float swirl_phase = phase_spin + 0.15f * pv->q_val * 6.283185f + (float)j * 0.5235988f;
-    float f1 = 0.5f + 0.5f * ss_fast_sin_f(ang * 13.0f - swirl_phase * 2.1f + rn * 15.0f + zn * 4.0f);
-    float f2 = 0.5f + 0.5f * ss_fast_sin_f(ang * 7.0f  + swirl_phase * 1.4f - rn * 19.0f + zn * 6.0f);
+    (void)phase_spin;
+    float f1 = 0.5f + 0.5f * ss_fast_sin_f(ang * 13.0f + pv->swirl_f1 + rn * 15.0f + zn * 4.0f);
+    float f2 = 0.5f + 0.5f * ss_fast_sin_f(ang * 7.0f  + pv->swirl_f2 - rn * 19.0f + zn * 6.0f);
     float fil = f1 * f2;
     fil = fil * (0.45f + 0.95f * fil);
 
     /* Inner copper-amber updraft (r < R_CORE) vs outer cobalt-cyan downdraft (r > R_CORE) */
     float core_zone = ss_exp_f(-((rn - 0.36f) * (rn - 0.36f)) * 9.5f);
     float outer_zone = ss_smoothstep(0.42f, 0.94f, rn) * (1.0f - ss_smoothstep(0.95f, 1.05f, rn));
-    float br = pv->bright * (0.85f + 0.45f * g_pulse) * chord;
+    float br = pv->br_base * chord;
 
     float ir = (1.00f * 1.48f * core_zone + 0.04f * 2.10f * outer_zone) * (0.35f + 1.25f * fil) * br;
     float ig = (0.37f * 1.48f * core_zone + 0.33f * 2.10f * outer_zone) * (0.35f + 1.25f * fil) * br;
@@ -550,7 +552,7 @@ static void ss_v12_shade_vessel(
             float dr = ss_fabs_f(rz - SS_R_CORE);
             float ring_core = ss_exp_f(-(dr * dr) * (1.0f / (0.042f * 0.042f)));
             float ring_halo = ss_exp_f(-(dr * dr) * (1.0f / (0.145f * 0.145f))) * 0.36f;
-            float r_gain = (2.6f + 0.9f * g_pulse + 0.35f * pv->q_val) * (0.75f + 0.25f * pv->bright);
+            float r_gain = pv->r_gain;
             ir += (1.00f * ring_core + 1.00f * ring_halo) * r_gain;
             ig += (0.76f * ring_core + 0.56f * ring_halo) * r_gain;
             ib += (0.52f * ring_core + 0.34f * ring_halo) * r_gain;
@@ -593,7 +595,7 @@ SS_EXPORT uint32_t ss_v12_render_band(
     size_t needed = (size_t)W * (size_t)(y1 - y0) * 4u;
     if (needed > SS_V12_MAX_RGBA_BYTES) return 0u;
 #ifdef SS_WATER
-    if(needed>SS_BEAM_BEGIN)ss_release_plates();
+    if(needed>SS_BEAM_BEGIN)ss_release_plates(); ss_plate_n4_invalidate();
 #endif
 #endif
 
@@ -652,8 +654,23 @@ SS_EXPORT uint32_t ss_v12_render_band(
 #endif
             float u = ((float)px + 0.5f) * inv_w;
             const int near_obj = (u >= row_u_min && u <= row_u_max);
-            /* N3a empty-space fast skip when above horizon and outside all projected vessels/channels */
+            /* N3a empty-space fast skip outside projected bounding span or inside ring hole */
             if (!near_obj && (show_ground <= 0.0f || ray_y.z >= -0.004f)) {
+                row_out[0] = 0u; row_out[1] = 0u; row_out[2] = 0u; row_out[3] = 0u;
+                row_out += 4;
+                continue;
+            }
+            uint32_t pix_vmask = 0u;
+            for (uint32_t m = row_vmask; m; m &= m - 1u) {
+                int j = __builtin_ctz(m);
+                if (u >= g_pv[j].u_min && u <= g_pv[j].u_max) pix_vmask |= (1u << j);
+            }
+            uint32_t pix_cmask = 0u;
+            for (uint32_t m = row_cmask; m; m &= m - 1u) {
+                int j = __builtin_ctz(m);
+                if (u >= g_pc[j].u_min && u <= g_pc[j].u_max) pix_cmask |= (1u << j);
+            }
+            if (!pix_vmask && !pix_cmask && (show_ground <= 0.0f || ray_y.z >= -0.004f)) {
                 row_out[0] = 0u; row_out[1] = 0u; row_out[2] = 0u; row_out[3] = 0u;
                 row_out += 4;
                 continue;
@@ -705,21 +722,29 @@ SS_EXPORT uint32_t ss_v12_render_band(
             }
 
             float opacity = ss_clamp_f((r+g+b)*12.f,0.f,1.f);
-            /* 3. Nearest PMMA vessel ray-ellipsoid intersection (N3a AABB culled!) */
-            if (row_vmask) {
+            /* 3. Nearest PMMA vessel ray-ellipsoid intersection (N3a AABB culled + hoisted N6 invariants!) */
+            if (pix_vmask) {
                 float best_t0 = t_floor;
                 float best_t1 = 0.0f;
                 int best_j = -1;
-                for (int j = 0; j < 12; j++) {
-                    if (!((row_vmask >> j) & 1u)) continue;
-                    if (u < g_pv[j].u_min || u > g_pv[j].u_max) continue;
-                    float t0, t1;
-                    V3 vc = { g_pv[j].cx, g_pv[j].cy, 0.0f };
-                    if (ss_ray_ellipsoid(cam.cam, rd, vc, inv_r, &t0, &t1)) {
-                        if (t0 > 0.0f && t0 < best_t0) {
-                            best_t0 = t0;
-                            best_t1 = t1;
-                            best_j = j;
+                V3 dd = { rd.x * inv_r.x, rd.y * inv_r.y, rd.z * inv_r.z };
+                float A = v3_dot(dd, dd);
+                float invA = 1.0f / A;
+                for (uint32_t m = pix_vmask; m; m &= m - 1u) {
+                    int j = __builtin_ctz(m);
+                    const ProjVessel *pv = &g_pv[j];
+                    float B = pv->oc_x * dd.x + pv->oc_y * dd.y + pv->oc_z * dd.z;
+                    float disc = B * B - A * pv->c_quad;
+                    if (disc > 0.0f) {
+                        float s = ss_sqrt_f(disc);
+                        float t1 = (-B + s) * invA;
+                        if (t1 > 0.0f) {
+                            float t0 = (-B - s) * invA;
+                            if (t0 > 0.0f && t0 < best_t0) {
+                                best_t0 = t0;
+                                best_t1 = t1;
+                                best_j = j;
+                            }
                         }
                     }
                 }

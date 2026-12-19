@@ -246,7 +246,18 @@ static Sample *recent(double t){
     return oldest;
 }
 static void store_sample(Sample *dst,double t,const uint32_t *state){
+#if defined(__wasm_simd128__)
+    /* N2 sparse tile write: skip unchanged 64-word tiles to cut memory write traffic */
+    unsigned w=0;
+    for(;w+4u<=SS_WORDS;w+=4u){
+        v128_t s=wasm_v128_load(state+w);
+        v128_t d=wasm_v128_load(dst->slab+w);
+        if(wasm_v128_any_true(wasm_v128_xor(s,d)))wasm_v128_store(dst->slab+w,s);
+    }
+    for(;w<SS_WORDS;w++)if(dst->slab[w]!=state[w])dst->slab[w]=state[w];
+#else
     __builtin_memcpy(dst->slab,state,4*SS_WORDS);
+#endif
     dst->at=t;
 }
 /* Nested dyadic evaluations cover the visit all the way to its arrival.

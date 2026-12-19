@@ -5,7 +5,8 @@ typedef struct {
     V3 edge[4], side[3], lo, hi;
     Principal axes;
     int exchanged;
-    float inv_mass;
+    float inv_mass, rad;
+    uint8_t n3a;
 } ShardShape;
 static ShardShape shapes[SHARDS];
 static int sweep[SHARDS];
@@ -27,6 +28,10 @@ static void shard_shape(ShardShape *s, Piece *f) {
     s->inv_mass=1.f/glass_mass(area,f->half);
     s->axes=principal(f);
     V3 r=v3_mul(v3(ss_abs(n.x),ss_abs(n.y),ss_abs(n.z)),f->half);
+    float r2a=v3_dot(f->a,f->a),r2b=v3_dot(f->b,f->b),r2c=v3_dot(f->c,f->c);
+    s->rad=ss_sqrt(ss_fmax(r2a,ss_fmax(r2b,r2c)))+f->half;
+    float sp2=v3_dot(f->v,f->v)+v3_dot(f->w,f->w);
+    s->n3a=(sp2>1.e-4f)?1u:0u;
     s->lo=v3_sub(v3_add(f->p,v3(ss_fmin(f->a.x,ss_fmin(f->b.x,f->c.x)),
                                 ss_fmin(f->a.y,ss_fmin(f->b.y,f->c.y)),
                                 ss_fmin(f->a.z,ss_fmin(f->b.z,f->c.z)))),r);
@@ -136,12 +141,18 @@ static void inter_shard_contacts(int n) {
         }
         sweep[j]=i;
     }
+    extern int ss_water_interactive;
+    const int fast_shards = ss_water_interactive;
     for(int i=0;i<n;++i) {
         ShardShape *a=&shapes[sweep[i]];
         for(int j=i+1;j<n;++j) {
             ShardShape *b=&shapes[sweep[j]];
             if(b->lo.x>=a->hi.x)break;
             if(b->lo.y>=a->hi.y||b->hi.y<=a->lo.y||b->lo.z>=a->hi.z||b->hi.z<=a->lo.z)continue;
+            if(fast_shards && !a->n3a && !b->n3a)continue;
+            V3 dp=v3_sub(b->f->p,a->f->p);
+            float rsum=a->rad+b->rad;
+            if(v3_dot(dp,dp)>=rsum*rsum)continue;
             if(body.join[sweep[i]] && parent_patch[sweep[i]]==parent_patch[sweep[j]])continue;
             shard_pair(a,b);
         }

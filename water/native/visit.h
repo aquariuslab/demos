@@ -57,16 +57,115 @@ static inline int apply_live(const uint32_t *overlay,unsigned length,uint32_t *l
         uint32_t mask=overlay[i];
         while(mask){
             unsigned start=(i*32+__builtin_ctz(mask))*SS_TILE;
+#if defined(__wasm_simd128__)
+            if(live){
+                for(unsigned j=0;j<SS_TILE;j+=4){
+                    v128_t d=wasm_v128_load(overlay+pos+j);
+                    wasm_v128_store(ss_previous+start+j,wasm_v128_xor(wasm_v128_load(ss_previous+start+j),d));
+                    wasm_v128_store(live+start+j,wasm_v128_xor(wasm_v128_load(live+start+j),d));
+                }
+            }else{
+                for(unsigned j=0;j<SS_TILE;j+=4){
+                    v128_t d=wasm_v128_load(overlay+pos+j);
+                    wasm_v128_store(ss_previous+start+j,wasm_v128_xor(wasm_v128_load(ss_previous+start+j),d));
+                }
+            }
+#else
             for(unsigned j=0;j<SS_TILE;j++){
                 ss_previous[start+j]^=overlay[pos+j];
                 if(live)live[start+j]^=overlay[pos+j];
             }
+#endif
             pos+=SS_TILE;
             mask&=mask-1;
         }
     }
     return 1;
 }
+
+/* ── Pure-Softspace 16 B SsParticle16 & 40 B ScBranchCapsule40 + IMP-5 Arena ── */
+typedef struct {
+    float x, y, z;
+    uint32_t meta;
+} SsParticle16;
+_Static_assert(sizeof(SsParticle16)==16,"AP-2: SsParticle16 must be 16 B");
+
+typedef struct {
+    uint64_t branch_id;
+    uint32_t parent_slot;
+    uint32_t word_offset;
+    uint32_t xor_words[4];
+    uint32_t mac32;
+    uint32_t flags;
+} ScBranchCapsule40;
+_Static_assert(sizeof(ScBranchCapsule40)==40,"N2 ScBranchCapsule40 must be 40 B");
+
+#define SS_CAPSULE_CAP 256u
+typedef struct {
+    ScBranchCapsule40 slots[SS_CAPSULE_CAP];
+    uint32_t free_head;
+    uint32_t live_count;
+    uint32_t frags;
+    uint32_t leaks;
+    uint32_t next_free[SS_CAPSULE_CAP];
+} SsImp5CapsuleArena;
+_Static_assert(sizeof(SsImp5CapsuleArena)<=16384u,"AP-1: IMP-5 capsule arena must fit in 16 KiB L1d");
+
+static SsImp5CapsuleArena ss_imp5_arena;
+static int ss_imp5_ready;
+
+static inline uint32_t ss_arx_mac32(uint64_t id,uint32_t off,const uint32_t w[4]){
+    uint32_t h=(uint32_t)(id^(id>>32))^off^0x9e3779b9u;
+    for(unsigned k=0;k<4;k++){
+        h^=w[k]+0x85ebca77u;
+        h=(h<<13)|(h>>19);
+        h*=0xc2b2ae3du;
+    }
+    return h^(h>>16);
+}
+SS_EXPORT void ss_n2_arena_init(void){
+    for(unsigned i=0;i<SS_CAPSULE_CAP;i++){
+        ss_imp5_arena.slots[i]=(ScBranchCapsule40){0};
+        ss_imp5_arena.next_free[i]=(i+1u<SS_CAPSULE_CAP)?(i+1u):0xffffffffu;
+    }
+    ss_imp5_arena.free_head=0u;
+    ss_imp5_arena.live_count=0u;
+    ss_imp5_arena.frags=1u;
+    ss_imp5_arena.leaks=0u;
+    ss_imp5_ready=1;
+}
+SS_EXPORT int32_t ss_n2_branch_apply4(uint64_t branch_id,uint32_t word_offset,
+                                      uint32_t x0,uint32_t x1,uint32_t x2,uint32_t x3){
+    if(!ss_imp5_ready)ss_n2_arena_init();
+    if(word_offset+4u>SS_PAD || ss_imp5_arena.free_head==0xffffffffu)return -1;
+    uint32_t s=ss_imp5_arena.free_head;
+    ss_imp5_arena.free_head=ss_imp5_arena.next_free[s];
+    ScBranchCapsule40 *c=&ss_imp5_arena.slots[s];
+    c->branch_id=branch_id;
+    c->parent_slot=0xffffffffu;
+    c->word_offset=word_offset;
+    c->xor_words[0]=x0; c->xor_words[1]=x1; c->xor_words[2]=x2; c->xor_words[3]=x3;
+    c->mac32=ss_arx_mac32(branch_id,word_offset,c->xor_words);
+    c->flags=3u;
+    for(unsigned k=0;k<4u;k++)ss_current[word_offset+k]^=c->xor_words[k];
+    ss_imp5_arena.live_count++;
+    return (int32_t)s;
+}
+SS_EXPORT int32_t ss_n2_branch_unwind(uint32_t slot){
+    if(!ss_imp5_ready || slot>=SS_CAPSULE_CAP)return 0;
+    ScBranchCapsule40 *c=&ss_imp5_arena.slots[slot];
+    if(!(c->flags&1u))return 0;
+    if(c->mac32!=ss_arx_mac32(c->branch_id,c->word_offset,c->xor_words))return -1;
+    for(unsigned k=0;k<4u;k++)ss_current[c->word_offset+k]^=c->xor_words[k];
+    c->flags=0u;
+    ss_imp5_arena.next_free[slot]=ss_imp5_arena.free_head;
+    ss_imp5_arena.free_head=slot;
+    ss_imp5_arena.live_count--;
+    if(ss_imp5_arena.live_count==0u)ss_imp5_arena.frags=1u;
+    return 1;
+}
+SS_EXPORT uint32_t ss_n2_arena_live(void){return ss_imp5_arena.live_count;}
+SS_EXPORT uint32_t ss_n2_arena_frags(void){return ss_imp5_ready?ss_imp5_arena.frags:1u;}
 
 static int apply_overlay(const uint32_t *overlay,unsigned length){
     return apply_live(overlay,length,0);
