@@ -60,7 +60,30 @@ MAT_API int ss_material_install(void){
     }
     __builtin_memset(inlet,0,sizeof inlet);
     installed=1;
+    pbit_init(banks,0);
     return SS_OPT_MAX_ENTITIES;
+}
+
+/* Live production pbit sparse manifold & O(1) 48-bit 3D Hilbert exports */
+MAT_API uint64_t ss_pbit_hilbert48(uint32_t qx,uint32_t qy,uint32_t qz){
+    return pbit_hilbert48_encode(qx&0xffffu,qy&0xffffu,qz&0xffffu);
+}
+MAT_API int ss_pbit_live_put(uint32_t bank,uint64_t coord,uint64_t payload,uint32_t n3a_mode){
+    return pbit_write(bank,coord,payload,n3a_mode);
+}
+MAT_API uint64_t ss_pbit_live_get(uint32_t bank,uint64_t coord){
+    const PbitProbeResult *r=pbit_probe(bank,coord);
+    return (r && r->parity_ok && r->vacuum_inv_ok) ? r->payload64 : 0ull;
+}
+MAT_API uint32_t ss_pbit_live_n3a(uint32_t bank,uint64_t coord){
+    const PbitProbeResult *r=pbit_probe(bank,coord);
+    return r ? r->n3a_trit : PBIT_N3A_VACUUM;
+}
+MAT_API int ss_pbit_live_rewind(uint32_t steps){
+    return pbit_rewind(steps);
+}
+MAT_API uint64_t ss_pbit_live_seal_word(uint32_t idx){
+    return pbit_seal_word(idx);
 }
 
 // Material coordinates use the same integer partition as hilbertProbe.

@@ -107,11 +107,54 @@ _Static_assert(sizeof(sheet_page[0])==4 && SHEET_SLOTS<=4096 && SHEET_GRID==512*
 __attribute__((visibility("default"))) const int *ss_plate_page_order(void){
     return sheet_page;
 }
+static uint64_t plate_n4_digest;
+static int plate_n4_valid;
+void ss_plate_n4_invalidate(void) { plate_n4_valid = 0; }
+static uint32_t plate_n4_hits;
+__attribute__((visibility("default"))) uint32_t ss_plate_n4_hits(void) { return plate_n4_hits; }
+
+static inline uint64_t compute_world_n4_digest(const float *px, const float *py, const float *pz, const uint8_t *ins) {
+    uint64_t h = UINT64_C(0x53534E3457415452) ^ ((uint64_t)body.count << 32) ^ (uint64_t)max_axis;
+    const uint32_t *u = (const uint32_t *)(const void *)g_uniforms;
+    for (unsigned i = 0; i < SS_U_UNIFORM_COUNT; i++) {
+        h ^= (uint64_t)u[i] + UINT64_C(0x9e3779b97f4a7c15);
+        h = (h << 17) | (h >> 47);
+    }
+    const float *pos[3] = { px, py, pz };
+    for (unsigned k = 0; k < 3; k++) {
+        const uint32_t *w = (const uint32_t *)(const void *)pos[k];
+        for (unsigned i = 0; i < SS_OPT_MAX_ENTITIES; i += 4) {
+            uint64_t v = ((uint64_t)w[i] << 32) ^ w[i + 1] ^ ((uint64_t)w[i + 2] << 16) ^ w[i + 3];
+            h ^= v;
+            h *= UINT64_C(0xbf58476d1ce4e5b9);
+        }
+    }
+    const uint64_t *iw = (const uint64_t *)(const void *)ins;
+    for (unsigned i = 0; i < SS_OPT_MAX_ENTITIES / 8; i++) {
+        h ^= iw[i];
+        h = (h << 13) | (h >> 51);
+    }
+    for (unsigned i = 0; i < body.count; i++) {
+        const uint32_t *bw = (const uint32_t *)(const void *)(body.part + i);
+        for (unsigned k = 0; k < 12; k++) {
+            h ^= (uint64_t)bw[k] + UINT64_C(0x94d049bb133111eb);
+            h = (h << 11) | (h >> 53);
+        }
+    }
+    return h ^ (h >> 31);
+}
+
 __attribute__((visibility("default"))) OpticalCommand *ss_plate_prepare(void) {
     /* The plate samples exactly the velocities and positions advanced in this machine. */
     g_position[0]=ss_wsim_px_ptr();
     g_position[1]=ss_wsim_py_ptr();
     g_position[2]=ss_wsim_pz_ptr();
+    uint64_t n4_dig=compute_world_n4_digest(g_position[0],g_position[1],g_position[2],ss_wsim_inside_ptr());
+    if(plate_n4_valid && !released_planes && plate_n4_digest==n4_dig){
+        plate_n4_hits++;
+        ss_plate_hwm_seal();
+        return &plate;
+    }
     ss_opt_prepare_scene();
     const SsVessel *v=&g_scene.ves;
     plate.count=0;
@@ -150,6 +193,9 @@ __attribute__((visibility("default"))) OpticalCommand *ss_plate_prepare(void) {
     int size=film.peak>0?FILM_SIDE:1;
     bind_plane(film.height,size,size,1,1,1);
     field_supports();
+    plate_n4_digest=n4_dig;
+    plate_n4_valid=1;
+    ss_plate_hwm_seal();
     return &plate;
 }
 

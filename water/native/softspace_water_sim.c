@@ -2,6 +2,9 @@
 #include "../include/softspace_optics_wasm.h"
 #include <stdint.h>
 #include <stddef.h>
+#if defined(__wasm_simd128__)
+#include <wasm_simd128.h>
+#endif
 
 #if defined(__clang__) || !defined(__GNUC__)
 #pragma STDC FP_CONTRACT OFF
@@ -53,11 +56,13 @@ extern double *ss_v12_q_ptr(void);
 static uint32_t interactions;
 SS_EXPORT uint32_t ss_wsim_interactions(void) { return interactions; }
 extern void ss_rod_begin(uint64_t);
+extern void ss_plate_n4_invalidate(void);
 extern float ss_rod_drive(unsigned);
 extern float ss_rod_shear(unsigned);
 SS_EXPORT void ss_wsim_begin(uint64_t step) {
     interactions = 0;
     __builtin_memset(supported,0,sizeof supported);
+    ss_plate_n4_invalidate();
     ss_rod_begin(step);
 }
 static inline float wf_abs(float x) { return x < 0.0f ? -x : x; }
@@ -159,8 +164,10 @@ SS_EXPORT uint8_t *ss_wsim_n3a_ptr(void) { return g_n3a; }
 SS_EXPORT uint8_t *ss_wsim_inside_ptr(void) { return g_inside; }
 SS_EXPORT double  *ss_wsim_vessel_q_ptr(void) { return ss_v12_q_ptr(); }
 
+int ss_water_interactive = 0;
 #include "film.h"
 #include "pressure.h"
+#include "softerspace_water_cavity.h"
 // The grid bins, impulse workspace and prior velocities are rebuilt by
 // every substep. Only these persistent query values cross the suspension.
 static struct { float d,h; uint32_t pairs; uint8_t support[WSIM_N]; } saved_liquid;
@@ -203,6 +210,40 @@ SS_EXPORT float ss_wsim_step_sub(
     if(shell_visible==1)mode=free_surface(dt,gx,gy,gz,cos_a,sin_a,ux,uy,uz,ang_vel,
                                          r_base-wall,slope,base_y,height);
 
+    const float g_dt = gravY * dt;
+#if defined(__wasm_simd128__)
+    {
+        float *fw_prior = flow_work()->prior;
+        const v128_t vg_dt = wasm_f32x4_splat(g_dt);
+        for (int i = 0; i < WSIM_N; i += 4) {
+            surface_speed[i]=ss_rod_shear((unsigned)i)*thermal*2.2f*dt;
+            surface_speed[i+1]=ss_rod_shear((unsigned)(i+1))*thermal*2.2f*dt;
+            surface_speed[i+2]=ss_rod_shear((unsigned)(i+2))*thermal*2.2f*dt;
+            surface_speed[i+3]=ss_rod_shear((unsigned)(i+3))*thermal*2.2f*dt;
+            v128_t vy = wasm_v128_load(g_vy + i);
+            wasm_v128_store(fw_prior + i, vy);
+            wasm_v128_store(g_vy + i, wasm_f32x4_add(vy, vg_dt));
+        }
+        if (has_vessel_q) {
+            const uint32_t *n3a4 = (const uint32_t *)(const void *)g_n3a;
+            for (int i = 0; i < WSIM_N; i += 4) {
+                if (n3a4[i >> 2] == 0u) continue;
+                for (int k = 0; k < 4; k++) {
+                    int idx = i + k;
+                    if (g_n3a[idx] > 0u) {
+                        float ang = wf_atan2(g_pz[idx]-gz, g_px[idx]-gx);
+                        float turns = ang * 0.15915494309189534f;
+                        turns -= (float)wf_floor(turns);
+                        int sec = (int)(turns * 12.0f);
+                        if (sec < 0) sec = 0;
+                        if (sec > 11) sec = 11;
+                        g_vy[idx] += (float)g_vessel_q[sec] * 0.14f * dt;
+                    }
+                }
+            }
+        }
+    }
+#else
     for (int i = 0; i < WSIM_N; i++) {
         // The even and odd parts use the same thermal coupling and
         // substep duration. Only the odd part moves the contact surface
@@ -220,6 +261,7 @@ SS_EXPORT float ss_wsim_step_sub(
             g_vy[i] += (float)g_vessel_q[sec] * 0.14f * dt;
         }
     }
+#endif
     table_layer(spacing,shell_visible,g_inside,g_px,g_py,g_pz,1);
     project_grid(dt,shell_visible,gx,gy,gz,cos_a,sin_a,r_base-wall,slope,base_y,height,ux,uy,uz,ang_vel);
     // Pressure has released its workspace. The contact projections
@@ -355,6 +397,8 @@ table_contact:
     }
 
     if(!shell_visible)ss_shard_contacts(g_px,g_py,g_pz,g_vx,g_vy,g_vz,WSIM_N,pRad,supported);
+    ss_wcav_step_and_seal((int64_t)sim_step,shell_visible,r_base,r_rim,height,base_y,wall,
+                          gx,gy,gz,angle,ang_vel,ux,uy,g_n3a,WSIM_N);
     return kinetic_sum;
 }
 

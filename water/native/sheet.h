@@ -19,7 +19,11 @@ static unsigned char atlas[SHEET_POOL+16];
 // Up to three padding lanes per nonempty bin. The sum is bounded
 // by four times the number of parcels, independent of the scene.
 typedef float Lane __attribute__((vector_size(16)));
-static int first[SHEET_HASH+1],cursor[SHEET_HASH],bins[SS_OPT_MAX_ENTITIES];
+typedef struct { int first, cursor; } SheetBin;
+static SheetBin sbin[SHEET_HASH];
+static int bins[SS_OPT_MAX_ENTITIES];
+static uint16_t sheet_occ[SS_OPT_MAX_ENTITIES];
+static int sheet_prev_occ;
 static float positions[3][4*SS_OPT_MAX_ENTITIES];
 static inline float total4(Lane v){return (v[0]+v[1])+(v[2]+v[3]);}
 static inline Lane load4(const float *p){return (Lane)wasm_v128_load(p);}
@@ -60,26 +64,34 @@ static inline float layer_depth(float x,float z){
 }
 static double free_volume;
 static int make_kernels(float d,float bend,float smooth,int whole){
-    __builtin_memset(cursor,0,sizeof cursor);
+    for(int i=0;i<sheet_prev_occ;i++){
+        int b=sheet_occ[i];
+        sbin[b].cursor=0;
+        sbin[b].first=0;
+    }
+    int occ=0;
     float inv=1.f/(3.25f*d);
     for(int i=0;i<SS_OPT_MAX_ENTITIES;i++)if(g_contained[i]<=whole && film.share[i]<1.f){
         V3 p=v3_mul(parcel(i),inv);
-        bins[i]=cell_id(ss_ifloor(p.x),ss_ifloor(p.y),ss_ifloor(p.z));
-        cursor[bins[i]]++;
+        int b=cell_id(ss_ifloor(p.x),ss_ifloor(p.y),ss_ifloor(p.z));
+        bins[i]=b;
+        if(!sbin[b].cursor++)sheet_occ[occ++]=(uint16_t)b;
     }
+    sheet_prev_occ=occ;
     int n=0,used=0;
     free_volume=0;
-    for(int i=0;i<SHEET_HASH;i++){
-        int len=cursor[i];
-        first[i]=cursor[i]=used;
+    for(int k=0;k<occ;k++){
+        int b=sheet_occ[k];
+        int len=sbin[b].cursor;
+        sbin[b].first=used;
+        sbin[b].cursor=used;
         used+=(len+3)&~3;
         if(len&3){
             for(int j=0;j<3;j++)wasm_v128_store(positions[j]+used-4,wasm_f32x4_splat(1.e5f));
         }
     }
-    first[SHEET_HASH]=used;
     for(int i=0;i<SS_OPT_MAX_ENTITIES;i++)if(g_contained[i]<=whole && film.share[i]<1.f){
-        int slot=cursor[bins[i]]++;
+        int slot=sbin[bins[i]].cursor++;
         V3 a=parcel(i);
         positions[0][slot]=a.x;positions[1][slot]=a.y;positions[2][slot]=a.z;
     }
@@ -89,7 +101,10 @@ static int make_kernels(float d,float bend,float smooth,int whole){
         Lane weight={0},mx={0},my={0},mz={0},aa={0},bb={0},cc={0},ab={0},ac={0},bc={0};
         for(int c=z-1;c<=z+1;c++)for(int b=y-1;b<=y+1;b++)for(int a=x-1;a<=x+1;a++){
             int bucket=cell_id(a,b,c);
-            for(int j=first[bucket];j<first[bucket+1];j+=4){
+            int f0=sbin[bucket].first,c0=sbin[bucket].cursor;
+            if(f0==c0)continue;
+            int end=(c0+3)&~3;
+            for(int j=f0;j<end;j+=4){
                 Lane u=(load4(positions[0]+j)-p.x)*inv;
                 Lane v=(load4(positions[1]+j)-p.y)*inv;
                 Lane w=(load4(positions[2]+j)-p.z)*inv;
@@ -173,27 +188,34 @@ static void raster_rows(Kernel k,V3 pc,float cell,int xl,int xh,int yl,int yh,in
     // Bias the cube root down to keep rows near a rounding boundary.
     float slack=.99f*root3(.5f/gain);
     float inv=.25f/k.xx;
+    float inv_cell=1.f/cell, inv_xx=1.f/k.xx;
     for(int z=zl;z<=zh;z++){
         float f=(z-pc.z)*cell;
         for(int y=yl;y<=yh;y++){
             float e=(y-pc.y)*cell;
             float q=1.f-(f*f*k.zz+e*e*k.yy+e*f*k.yz);
             float a=e*k.xy+f*k.xz;
-            // Bound the peak at the vertex of the quadratic.
-            if(q+inv*a*a<slack)continue;
+            // Exact quadratic x-span clipping: skip ~50% empty ellipsoid corners.
+            float disc=q-slack+inv*a*a;
+            if(disc<0.f)continue;
+            float u_mid=-2.f*inv*a;
+            float du=ss_sqrt(disc*inv_xx);
+            int rx0=hi(xl,ss_ifloor(pc.x+(u_mid-du)*inv_cell));
+            int rx1=lo(xh,ss_ifloor(pc.x+(u_mid+du)*inv_cell)+1);
+            if(rx0>rx1)continue;
             int off=offset+slice*z+row_width*y;
             const v128_t zero=wasm_i32x4_splat(0);
-            for(int x=xl;x<=xh;x+=8){
+            for(int x=rx0;x<=rx1;x+=8){
                 unsigned char *dst=atlas+(off+x);
                 v128_t left=quartet(x,pc.x,cell,q,a,k.xx,gain);
-                if(xh-x<4){
-                    left=wasm_v128_and(left,tail_mask(xh-x));
+                if(rx1-x<4){
+                    left=wasm_v128_and(left,tail_mask(rx1-x));
                     v128_t pack=wasm_u16x8_narrow_i32x4(left,zero);
                     v128_t sum=wasm_u8x16_add_sat(wasm_v128_load32_zero(dst),wasm_u8x16_narrow_i16x8(pack,zero));
                     wasm_v128_store32_lane(dst,sum,0);
                 }else{
                     v128_t right=quartet(x+4,pc.x,cell,q,a,k.xx,gain);
-                    right=wasm_v128_and(right,tail_mask(xh-x-4));
+                    right=wasm_v128_and(right,tail_mask(rx1-x-4));
                     v128_t pack=wasm_u16x8_narrow_i32x4(left,right);
                     v128_t sum=wasm_u8x16_add_sat(wasm_v128_load64_zero(dst),wasm_u8x16_narrow_i16x8(pack,zero));
                     wasm_v128_store64_lane(dst,sum,0);

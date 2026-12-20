@@ -53,21 +53,20 @@ int ss_contact_bands(void){
     if(sheets==1 || !head)return 0;
     // A quiet contact plane has no residual. Inspect the actual actuators,
     // including a child or a just-restored visit, before touching scratch.
-    if(!count){
-        uint64_t any=0;
-        for(unsigned i=0;i<LANES;i++)any|=edits[i];
-        if(!any)return 0;
-    }
+    if(!count && !any_actuator_active())return 0;
     ContactBands *b=ss_water_bands();
     uint64_t t=(head-1)%(sites/2);
     uint32_t j=0,any=count;
     for(unsigned l=0;l<LANES;l++){
         b->start[l]=j;
-        b->port[l]=steering_shift(l,t);
-        any|=(uint32_t)b->port[l];
-        while(j<count && marks[j].lane==l){
-            if(j<SS_BAND_COEFFICIENTS)b->q[j]=sheet_shift(marks[j],t);
-            j++;
+        int p=lane_has_actuator(l)?steering_shift(l,t):0;
+        b->port[l]=p;
+        any|=(uint32_t)p;
+        if(lane_has_marks(l)){
+            while(j<count && marks[j].lane==l){
+                if(j<SS_BAND_COEFFICIENTS)b->q[j]=sheet_shift(marks[j],t);
+                j++;
+            }
         }
     }
     b->start[LANES]=j;

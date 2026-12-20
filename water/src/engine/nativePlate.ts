@@ -13,6 +13,7 @@ export interface PlateMachine {
   ss_plate_page_order?(): number;
   ss_plate_boxes?(plane:number,empty:number): number;
   ss_plate_box?(plane:number,part:number): number;
+  ss_plate_hwm_frame?(): number;
 }
 
 // A 64^3 page number field is the inverse of the occupied address list.
@@ -357,6 +358,7 @@ export class NativePlate {
   private static receivers=new WeakMap<PlateMachine,NativePlate>();
   private issuer:PlateMachine|null=null;
   private usedPlanes=new WeakMap<WebGLProgram,number>();
+  private uploadedHash: number[] = [-1, -1, -1, -1, -1, -1];
   private residentKey="";
   private residentOwner:PlateMachine|null=null;
   draw(ex: PlateMachine, w: number, h: number, field="", view?:Float32Array): boolean {
@@ -388,7 +390,7 @@ export class NativePlate {
       // A new material attempt revokes the previous grant even if linking
       // defers that attempt. finishFrame restores the ray program.
       if(this.issuer!==ex || NativePlate.receivers.get(ex)!==this){
-        this.layout=[];this.residentKey="";this.residentOwner=null;
+        this.layout=[];this.uploadedHash=[-1,-1,-1,-1,-1,-1];this.residentKey="";this.residentOwner=null;
         this.issuer=ex;NativePlate.receivers.set(ex,this);this.completePlate=false;
       }
       const held=!!field && field===this.residentKey && ex===this.residentOwner &&
@@ -451,6 +453,17 @@ export class NativePlate {
       gl.uniform4fv(this.params,lens);
       const planes=free?cmd[0]:2;
       const sampled=this.usedPlanes.get(selected)!;
+      /* Live Highwayman HWM1-Oracle160 + Da'at-20 dual-side predictor gate */
+      let hwmDirty = 0x3f;
+      let hwmHashes: Uint32Array | null = null;
+      const hwmPtr = ex.ss_plate_hwm_frame?.() ?? 0;
+      if (hwmPtr) {
+        const hwm = new Uint32Array(buf, hwmPtr, 40);
+        if (hwm[0] === 0x314d5748 && hwm[1] === 0xda020001) {
+          hwmDirty = hwm[4];
+          hwmHashes = hwm.subarray(6, 12);
+        }
+      }
       for(let i=0;i<planes;i++){
         if(i===4 && selected===this.direct)continue;
         if(!(sampled&(1<<i)))continue;
@@ -485,6 +498,10 @@ export class NativePlate {
             gl.texStorage3D(target,1,internal,nx,ny,depth);
           }else gl.texStorage2D(target,1,internal,nx,ny);
         } else gl.bindTexture(target,this.textures[i]);
+        const ph = hwmHashes ? hwmHashes[i] : -1;
+        if (!empty && hwmHashes && ((hwmDirty & (1 << i)) === 0) && this.uploadedHash[i] === ph) {
+          continue;
+        }
         const boxes=ex.ss_plate_boxes?.(i,+empty)??0;
         if(boxes && ex.ss_plate_box){
           for(let part=0;part<boxes;part++){
@@ -497,11 +514,13 @@ export class NativePlate {
             else gl.texSubImage2D(target,0,x,y,dx,dy,format,gl.FLOAT,
               new Float32Array(buf,box[0],dx*dy*ch));
           }
+          this.uploadedHash[i] = ph;
           continue;
         }
         const data=ch===0?new Uint8Array(buf,ptr,nx*ny*nz):new Float32Array(buf,ptr,nx*ny*nz*ch);
         if(nz>1)gl.texSubImage3D(target,0,0,0,0,nx,ny,nz,format,ch===0?gl.UNSIGNED_BYTE:gl.FLOAT,data);
         else gl.texSubImage2D(target,0,0,0,nx,ny,format,gl.FLOAT,data);
+        this.uploadedHash[i] = ph;
       }
       const reset=!this.completePlate || this.copied>=0 || this.extent!==w+"x"+h;
       this.completePlate=false;
