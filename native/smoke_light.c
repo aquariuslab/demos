@@ -256,8 +256,13 @@ static float stick(const Stick *k, const float O[3], const float d[3], float bas
     float p[3]; for (int c = 0; c < 3; c++) p[c] = O[c] + t * d[c];
     float skin[3], glow = 0.f, gloss = 0.f;
     const float salt = (float)(s->salt & 15) * 1.9f;
+    /* its place on the cigarette itself, in radii: about it, and along it from the foot. what is printed or laid there is
+     * measured from nothing that moves, so it burns away and never slides */
+    const float w0[3] = { p[0] - k->at[0], p[1] - k->at[1], p[2] - k->at[2] }, i1 = 1.f / fmax_(1.f + a[2], 1e-3f);
+    const float ex[3] = { 1.f - a[0] * a[0] * i1, -a[0] * a[1] * i1, -a[0] }, ey[3] = { -a[0] * a[1] * i1, 1.f - a[1] * a[1] * i1, -a[1] };
+    const float e[3] = { dot(w0, ex) / R, dot(w0, ey) / R, dot(w0, a) / R }, u0 = dot(n, ex), u1 = dot(n, ey);
     if (part == FILTER) {                                                                 /* white fibre in a ring of cork */
-        const float v[3] = { p[0] - k->at[0], p[1] - k->at[1], p[2] - k->at[2] }, ring = smooth(0.90f, 0.95f, y), f = 0.84f + 0.24f * mottle(v[0] * 900.f, v[1] * 900.f, v[2] * 900.f);
+        const float ring = smooth(0.90f, 0.95f, y), f = 0.84f + 0.24f * mottle(e[0] * 900.f * R, e[1] * 900.f * R, 3.f);
         skin[0] = 0.78f * f * (1.f - ring) + 0.45f * ring; skin[1] = 0.74f * f * (1.f - ring) + 0.25f * ring; skin[2] = 0.64f * f * (1.f - ring) + 0.10f * ring;
         for (int c = 0; c < 3; c++) n[c] = -a[c];
     } else if (part == ASH) {                                                             /* ash, and the coal under it */
@@ -269,14 +274,14 @@ static float stick(const Stick *k, const float O[3], const float d[3], float bas
         glow = hard * (hot * hot * (0.16f + 0.84f * hub) * (0.42f + 0.9f * (1.f - v)) + deep * deep * (0.05f + 1.5f * crack) * 0.55f);
         if (k->tall < 1.5f) glow += hard * 0.16f * (1.f - k->tall / 1.5f) * clamp01(1.f - y) * (0.1f + 1.6f * crack + 0.7f * (1.f - v) * (1.f - v));
     } else if (z < k->filter) {                                                           /* cork */
-        const float f = mottle(m[0] * 6.f, m[1] * 6.f, m[2] * 5.f), g = mottle(m[0] * 14.f, m[1] * 14.f, m[2] * 12.f), q = (k->filter - z) / R;
+        const float f = mottle(e[0] * 6.f, e[1] * 6.f, e[2] * 5.f), g = mottle(e[0] * 14.f, e[1] * 14.f, e[2] * 12.f), q = (k->filter - z) / R;
         const float speck = (g > 0.68f ? 0.70f : 1.f) * (0.80f + 0.34f * f);
         const float line = clamp01(1.f - 360.f * (q - 0.42f) * (q - 0.42f)) + clamp01(1.f - 1440.f * (q - 0.62f) * (q - 0.62f));
         skin[0] = 0.60f * speck * (1.f - line) + 0.80f * line; skin[1] = 0.335f * speck * (1.f - line) + 0.56f * line; skin[2] = 0.130f * speck * (1.f - line) + 0.22f * line;
         gloss = 0.10f + 0.9f * line;
     } else {                                                                              /* paper, browning into the coal */
-        const float laid = 1.f - 0.030f * mottle(m[0] * 0.3f, m[1] * 0.3f, y * 7.f) - 0.040f * mottle(m[0] * 2.f, m[1] * 2.f, m[2] * 1.3f);
-        const float rag = y + 0.34f * (mottle(n[0] * 2.6f, n[1] * 2.6f, n[2] * 2.6f + salt) - 0.5f) + 0.10f * (mottle(n[0] * 9.f, n[1] * 9.f, n[2] * 9.f + salt) - 0.5f);
+        const float laid = 1.f - 0.030f * mottle(e[0] * 0.3f, e[1] * 0.3f, e[2] * 7.f) - 0.040f * mottle(e[0] * 2.f, e[1] * 2.f, e[2] * 1.3f);
+        const float rag = y + 0.34f * (mottle(u0 * 2.6f, u1 * 2.6f, salt) - 0.5f) + 0.10f * (mottle(u0 * 9.f, u1 * 9.f, salt) - 0.5f);
         const float black = clamp01(1.f + rag * 2.7f), toast = clamp01(1.f + rag * 0.80f), t2 = toast * toast, k0 = laid * (1.f - 0.95f * black * black);
         skin[0] = 0.86f * k0 * (1.f - 0.18f * t2); skin[1] = 0.85f * k0 * (1.f - 0.38f * t2); skin[2] = 0.82f * k0 * (1.f - 0.62f * t2);
         glow = s->fire * clamp01(1.f + rag * 7.f / (0.55f + 0.45f * s->fire)) * (0.55f + 0.7f * mottle(n[0] * 5.f, n[1] * 5.f, n[2] * 5.f + 3.f));
