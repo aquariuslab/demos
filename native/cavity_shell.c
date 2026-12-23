@@ -17,6 +17,7 @@ static struct {
     int32_t dir, seeking, held, slid, seen_ms, sent;
     uint32_t ms, log_sent, date_us, light_us, dates, rect[4], dial0[2], asked;
     int64_t at;                                               /* where the glass stands in the row of sights, in 1/65,536 */
+    uint32_t live, kilo;                                      /* what is in contact now, and what the whole of it weighs in kilobytes */
     uint32_t made, called;                                    /* the last sight that is written, and the last that was asked for */
     uint32_t node[NODES];
     int32_t reading[CAVITY_READINGS];
@@ -44,7 +45,6 @@ int32_t cavity_fixed(char *o, uint32_t v16, uint32_t places) {
     for (uint32_t q = p / 10u; q; q /= 10u) o[k++] = (char)('0' + (t / q) % 10u);
     return k;
 }
-static int32_t plain(char *o, uint32_t v) { char d[12]; int32_t n = 0, k = 0; do { d[n++] = (char)('0' + v % 10u); v /= 10u; } while (v); while (n) o[k++] = d[--n]; return k; }
 int32_t cavity_words(char *o, const char *t) { int32_t k = 0; while (t[k]) { o[k] = t[k]; k++; } return k; }
 
 /* ── the tree ──────────────────────────────────────────────────────────────────────────────────── */
@@ -61,7 +61,8 @@ static void tell_text(uint32_t which) {
 }
 
 /* a surface of w by h observers, of which the rows from top to foot are clear of the browser and the controls */
-CV_API int32_t cavity_open(uint32_t w, uint32_t h, uint32_t dpr16, int32_t top, int32_t foot) {
+CV_API int32_t cavity_open(uint32_t w, uint32_t h, uint32_t dpr16, int32_t top, int32_t foot, uint32_t kilo) {
+    S.kilo = kilo;
     S.w = w; S.h = h; S.dpr16 = dpr16; S.asked = 0; S.log_sent = ~0u; S.sent = 0; S.made = 0; S.called = 0; S.at = 65536; S.dates = 0;
     S.order.open[0] = top; S.order.open[1] = foot;
     if (!S.mounted) {
@@ -251,6 +252,7 @@ CV_API uint32_t cavity_cut(uint32_t ms, uint32_t lanes) {
     S.frames += !rests; S.frames_ms += passed;
     if (S.frames_ms >= 500u) { S.fps = (S.frames * 1000u + S.frames_ms / 2u) / S.frames_ms; S.work_us = S.light_us > S.date_us ? S.light_us : S.date_us; S.frames = 0; S.frames_ms = 0; }
     if (passed > 50u) passed = 50u;
+    S.live = law->live;
     S.guide_ms = S.guide_ms > passed ? S.guide_ms - passed : 0u;
     /* the hands */
     float lens[2][2]; int32_t on = 0;
@@ -284,12 +286,12 @@ CV_API uint32_t cavity_cut(uint32_t ms, uint32_t lanes) {
     const int says = !S.said || ms - S.said >= 125u;                                  /* digits are read, not watched: eight times a second */
     if (says) {
         S.said = ms ? ms : 1u;
-        char *o = S.text[N_LINE]; int32_t n = plain(o, S.w); n += cavity_words(o + n, " \xC3\x97 "); n += plain(o + n, S.h);
-        if (S.fps) { n += cavity_words(o + n, "  \xC2\xB7  "); n += cavity_digits(o + n, S.fps); n += cavity_words(o + n, " fps  \xC2\xB7  "); n += cavity_fixed(o + n, (uint32_t)((uint64_t)S.work_us * 65536u / 1000u), 1); n += cavity_words(o + n, " ms"); }
+        static const char *const dot = "  \xC2\xB7  ";
+        char *o = S.text[N_LINE]; int32_t n = 0;
+        if (S.fps) { n = cavity_digits(o, S.fps); n += cavity_words(o + n, " fps"); n += cavity_words(o + n, dot); n += cavity_digits(o + n, S.kilo); n += cavity_words(o + n, " kB"); n += cavity_words(o + n, dot); n += cavity_digits(o + n, S.live); n += cavity_words(o + n, " contact points"); }
         S.text_n[N_LINE] = (uint32_t)n;
-        o = S.text[N_GUIDE];
-        if (S.guide_ms) { n = cavity_digits(o, UINT64_C(1) << S.law.dial[0]); n += cavity_words(o + n, " cells  \xC2\xB7  \xC2\xB1" "1/"); n += cavity_digits(o + n, UINT64_C(1) << S.law.dial[1]); n += cavity_words(o + n, " bit"); }
-        else n = law_line(o, S.reading, shown);
+        o = S.text[N_GUIDE]; n = 0;
+        if (S.guide_ms) { n = law_line(o, S.reading, shown); n += cavity_words(o + n, dot); n += cavity_digits(o + n, UINT64_C(1) << S.law.dial[0]); n += cavity_words(o + n, " cells"); n += cavity_words(o + n, dot); n += cavity_words(o + n, "\xC2\xB1" "1/"); n += cavity_digits(o + n, UINT64_C(1) << S.law.dial[1]); }      /* what the dial reads, while a hand is on it */
         S.text_n[N_GUIDE] = (uint32_t)n;
     }
     {

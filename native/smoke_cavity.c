@@ -269,11 +269,9 @@ void law_button(const CavityHand *h) {
 
 /* the line of the dial: bits, and the looks it takes to read them */
 int32_t law_line(char *out, const int32_t reading[CAVITY_READINGS], int64_t date) {
-    int32_t n = cavity_fixed(out, (uint32_t)reading[0], 3);
-    n += cavity_words(out + n, " bits  \xC2\xB7  "); n += cavity_digits(out + n, (uint32_t)reading[2]); n += cavity_words(out + n, " looks  \xC2\xB7  ");
-    if (date < 0) n += cavity_words(out + n, "\xE2\x88\x92");
-    n += cavity_fixed(out + n, (uint32_t)((uint64_t)(date < 0 ? -date : date) * 65536u / 60u), 1);
-    return n + cavity_words(out + n, " s");
+    (void)date;
+    const int32_t n = cavity_fixed(out, (uint32_t)reading[0], 3);
+    return n + cavity_words(out + n, " bits");
 }
 /* how full the lungs are at a date, in 1/65,536: they fill while it is drawn on and empty as the breath leaves the lips */
 int32_t law_fill(int64_t t) {

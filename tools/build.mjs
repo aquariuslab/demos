@@ -35,7 +35,8 @@ rmSync(site, { recursive: true, force: true }); mkdirSync(site, { recursive: tru
 const law_ = readFileSync(wasm), lane = Buffer.from(slim(readFileSync(join(root, "cut/lane.mjs"), "utf8")));
 const lawName = named(`${name}.wasm`, law_), laneName = named("lane.mjs", lane);
 writeFileSync(join(site, lawName), law_); writeFileSync(join(site, laneName), lane);
-const html = slim(readFileSync(join(root, `cut/${name}.html`), "utf8")).replaceAll("@LAW@", lawName).replaceAll("@LANE@", laneName).replace("@FONT@", readFileSync(join(root, "cut/budmax.woff2")).toString("base64")).replace("@CUT@", () => slim(readFileSync(join(root, "cut/cut.mjs"), "utf8")) + (process.env.METER ? "\nglobalThis.__c = { cut, view, get I() { return I; }, lanes };" : ""));
+const bare = slim(readFileSync(join(root, `cut/${name}.html`), "utf8")).replaceAll("@LAW@", lawName).replaceAll("@LANE@", laneName).replace("@FONT@", readFileSync(join(root, "cut/budmax.woff2")).toString("base64")).replace("@CUT@", () => slim(readFileSync(join(root, "cut/cut.mjs"), "utf8")) + (process.env.METER ? "\nglobalThis.__c = { cut, view, get I() { return I; }, lanes };" : ""));
+const html = bare.replace("@KB@", Math.round((Buffer.byteLength(bare) + lane.length + law_.length) / 1000));      // the page says what the whole of it weighs
 writeFileSync(join(site, "index.html"), html);
 writeFileSync(join(site, "_headers"), `/*
   Cross-Origin-Opener-Policy: same-origin

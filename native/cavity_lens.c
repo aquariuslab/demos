@@ -69,9 +69,9 @@ int cavity_lens_hands(int32_t view[CAVITY_VIEW], int32_t w, int32_t h, const int
         G.home = 0;
         if (hands == 1) {
             const float a = dx * 82.f, b = dy * 82.f;
-            view[0] -= (int32_t)a; view[1] += (int32_t)b;
+            view[0] += (int32_t)a; view[1] += (int32_t)b;                                             /* what it is turned by goes with the finger */
             G.last[0] += (float)(int32_t)a / 82.f / css; G.last[1] += (float)(int32_t)b / 82.f / css;   /* what a word cannot hold waits for the next */
-            if (ms > 0.f) { const float in = 1.f - keep; G.turn[0] += (-a / ms - G.turn[0]) * (in > 0.35f ? in : 0.35f); G.turn[1] += (b / ms - G.turn[1]) * (in > 0.35f ? in : 0.35f); }
+            if (ms > 0.f) { const float in = 1.f - keep; G.turn[0] += (a / ms - G.turn[0]) * (in > 0.35f ? in : 0.35f); G.turn[1] += (b / ms - G.turn[1]) * (in > 0.35f ? in : 0.35f); }
             moved = dx != 0.f || dy != 0.f;
         } else {
             CavityLens l;

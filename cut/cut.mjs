@@ -32,7 +32,7 @@ async function surface(w, h) {
   W = w; H = h; image = null; number = 0; stale = true; frames = 0;
   bus = new (own ? SharedArrayBuffer : ArrayBuffer)(PLATE + w * h * 8);
   I = new Int32Array(bus); B = new Uint8Array(bus); I[4] = room;
-  cut.cavity_open(w, h, dots() * 16, ...open());
+  cut.cavity_open(w, h, dots() * 16, ...open(), +glass.dataset.kilo);
   if (own) for (let j = 0; j <= lanes; j++) hire(j, j ? [code, bus, 2, j - 1, lanes, w, h] : [code, bus, 1, 0, 1, w, h]);
   else here = await (await import(new URL(glass.dataset.lane, location.href))).lane(code, bus, 3, 0, 1, w, h, here?.c);
   busy = false;
