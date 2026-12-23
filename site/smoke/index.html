@@ -97,7 +97,6 @@ image.data.set(B.subarray(PLATE + y * row, PLATE + b * row), y * row);
 ink.putImageData(image, 0, 0, x, y, r - x, b - y);
 }
 for (let i = cut.cavity_told(); i--;) { const n = cut.cavity_told_node(i); told[n]?.(say(cut.cavity_text(n), cut.cavity_text_n(n))); }
-if (did & 4) history.replaceState(null, "", `#q=${say(cut.cavity_link(), cut.cavity_link_write())}`);
 B.set(view(cut.cavity_ordered(), 128), 128);
 if (did & 1) B.set(view(cut.cavity_log(), LOG), HEAD);
 number = (number + 1) | 0;
@@ -108,7 +107,8 @@ function arrive() {
 const s = new TextEncoder().encode(location.hash.slice(3));
 if (!location.hash.startsWith("#q=") || s.length > 5600) return;
 view(cut.cavity_link(), s.length).set(s);
-if (cut.cavity_arrive(s.length)) history.replaceState(null, "", location.pathname);
+cut.cavity_arrive(s.length);
+history.replaceState(null, "", location.pathname);          // a visit is opened once. the address stays the address
 }
 const on = (e) => +(e.target.closest?.("[data-n]")?.dataset.n ?? 1);
 const hand = (phase) => (e) => {
