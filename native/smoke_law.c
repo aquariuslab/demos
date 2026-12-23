@@ -14,7 +14,12 @@
  * lifted rotation drawn from the date. their middle stands, so the smoke stands, and no direction of the flow can pull
  * the films apart. a date out and a date back is the same 2,097,152 bytes.
  *
- * integers only. every rounding is odd, so the mirrored smoke is the smoke in the mirror. */
+ * the circulation has all three of its components, so a breath rolls up into a ring and goes on by itself, and air a finger
+ * has turned keeps turning. a parcel the lungs hold rests in the magazine until its date.
+ *
+ * integers only. what a rounding leaves over is carried by a dither drawn from the parcel and the date, the same on the way
+ * back. */
+#include "cavity.h"
 #include "smoke.h"
 #include "cavity_vec.h"
 
@@ -26,19 +31,20 @@ enum { SX = SMOKE_NX + 4, SY = SMOKE_NY + 4, SZ = SMOKE_NZ + 4, PLANE = SX * SY,
 #define ONE UINT32_C(0x3f800000)
 #define RADIX UINT64_C(1000000000000000)
 
-typedef struct { int32_t nx, ny, nz, sx, sy; int32_t *w[2], *p[2]; } Level;
+typedef struct { int32_t nx, ny, nz, sx, sy; int32_t *w[3], *p[3]; } Level;
 typedef struct { int32_t y0, y1, z0, z1; } Box;
 enum { WALK_BINS = (SMOKE_NX / 2) * (SMOKE_NY / 2) * (SMOKE_NZ / 2), WALK_EVERY = 32 };
 
 typedef struct {
-    int32_t x[2][SMOKE_N], y[2][SMOKE_N], z[2][SMOKE_N], cx[2][SMOKE_N], cy[2][SMOKE_N];   /* the open registers */
+    int32_t x[2][SMOKE_N], y[2][SMOKE_N], z[2][SMOKE_N], cx[2][SMOKE_N], cy[2][SMOKE_N], cz[2][SMOKE_N];   /* the open registers */
     uint8_t order[2][SMOKE_REGISTERS][SMOKE_SLOTS];                                         /* names by rank */
-    int32_t dx[SMOKE_N], dy[SMOKE_N], dz[SMOKE_N], kx[SMOKE_N], ky[SMOKE_N], near_n[SMOKE_N];
+    int32_t dx[SMOKE_N], dy[SMOKE_N], dz[SMOKE_N], kx[SMOKE_N], ky[SMOKE_N], near_n[SMOKE_N], born[SMOKE_N], out[SMOKE_N];
+    SmokePlan plan;
     uint16_t heat[SMOKE_AGES];
     int32_t n[NODES], b[NODES], t1[NODES], t2[NODES];
-    int32_t field[2][2][NODES + NODES / 4];
+    int32_t field[2][3][NODES + NODES / 4];
     Level lv[LV];
-    int32_t open_live;
+    int32_t open_live, open_n; int64_t walk_date;
     int32_t walk[SMOKE_N], walked; uint32_t bins[WALK_BINS + 1];    /* the parcels in the order of their cells, so a date walks the chamber once */
 } Scratch;
 
@@ -71,8 +77,10 @@ static void film_open(const SmokeWorld *w, Scratch *s, int f, int32_t registers)
             s->x[f][at] = off & 256u ? TWO_X - 1 - x : x;
             s->y[f][at] = off & 512u ? TWO_X - 1 - y : y;
             s->z[f][at] = off & 1024u ? TWO_Z - 1 - z : z;
-            s->cy[f][at] = (int32_t)((uint32_t)(off >> 11) << 13) >> 13;
-            s->cx[f][at] = (int32_t)((uint32_t)(off >> 30) << 13) >> 13;
+            const uint64_t spin = off >> 11, high = spin / SMOKE_SPINS;
+            s->cx[f][at] = (int32_t)(spin - high * SMOKE_SPINS) - SMOKE_SPIN;
+            s->cz[f][at] = (int32_t)(high / SMOKE_SPINS) - SMOKE_SPIN;
+            s->cy[f][at] = (int32_t)(high % SMOKE_SPINS) - SMOKE_SPIN;
         }
     }
 }
@@ -92,7 +100,7 @@ static void film_close(SmokeWorld *w, Scratch *s, int f, int32_t registers) {
             const uint64_t bank = (uint64_t)(uint32_t)(mx ? TWO_X - 1 - x : x) | ((uint64_t)(uint32_t)(my ? TWO_X - 1 - y : y) << 16)
                                 | ((uint64_t)(uint32_t)(mz ? TWO_Z - 1 - z : z) << 32);
             const uint64_t off = (uint64_t)ord[i] | (mx << 8) | (my << 9) | (mz << 10)
-                               | ((uint64_t)((uint32_t)s->cy[f][at] & 0x7ffffu) << 11) | ((uint64_t)((uint32_t)s->cx[f][at] & 0x7ffffu) << 30);
+                               | (((uint64_t)(uint32_t)(s->cx[f][at] + SMOKE_SPIN) + SMOKE_SPINS * ((uint64_t)(uint32_t)(s->cy[f][at] + SMOKE_SPIN) + SMOKE_SPINS * (uint64_t)(uint32_t)(s->cz[f][at] + SMOKE_SPIN))) << 11);
             fb ^= fold23(bank); fo ^= fold23(off);
             int32_t j = i;
             while (j > 0 && (kb[j - 1] > bank || (kb[j - 1] == bank && ko[j - 1] > off))) { kb[j] = kb[j - 1]; ko[j] = ko[j - 1]; j--; }
@@ -106,52 +114,37 @@ static void film_close(SmokeWorld *w, Scratch *s, int f, int32_t registers) {
     }
 }
 
-/* ── the ember ─────────────────────────────────────────────────────────────────────────────────── */
+/* ── what the paper and the lips give ──────────────────────────────────────────────────────────── */
 
-/* sine and cosine of 1,024 steps a turn, q14 */
-FN int32_t sin14(uint32_t p) {
-    static const int16_t quarter[17] = { 0, 1606, 3196, 4756, 6270, 7723, 9102, 10394, 11585, 12665, 13623, 14449, 15137, 15679, 16069, 16305, 16384 };
-    p &= 1023u;
-    const uint32_t q = p >> 8, u = (q & 1u) ? 256u - (p & 255u) : (p & 255u);
-    const int32_t v = quarter[u >> 4] + (((quarter[(u >> 4) + (u < 256u)] - quarter[u >> 4]) * (int32_t)(u & 15u)) / 16);
-    return q & 2u ? -v : v;
-}
-/* the edge of the paper, walked in golden steps: the parcels of a column are a lattice on its skin, so the skin stays whole */
-FN void ember_ring(int32_t i, int32_t *ox, int32_t *oy) {
-    const uint32_t a = (uint32_t)i * UINT32_C(0x9E3779B1) >> 22;
-    *ox = (sin14(a + 256u) * SMOKE_RING) / 16384; *oy = (sin14(a) * SMOKE_RING) / 16384;
-}
-/* the air is never quite still: a slow wander of the ember, three incommensurate turns drawn from the seed */
-FN void ember_air(uint64_t seed, int64_t t, int32_t *ox, int32_t *oy) {
-    const uint64_t h = mix64(seed);
-    const uint32_t u = (uint32_t)t;
-    *ox = (sin14((u * 342u >> 6) + (uint32_t)h) * 28 + sin14((u * 874u >> 6) + (uint32_t)(h >> 10)) * 16 + sin14((u * 142u >> 6) + (uint32_t)(h >> 20)) * 48) / 16384;
-    *oy = (sin14((u * 386u >> 6) + (uint32_t)(h >> 30)) * 28 + sin14((u * 802u >> 6) + (uint32_t)(h >> 40)) * 16 + sin14((u * 166u >> 6) + (uint32_t)(h >> 50)) * 48) / 16384;
-}
+FN int32_t spun(int32_t v) { return v > SMOKE_SPIN ? v - SMOKE_SPINS : v < -SMOKE_SPIN ? v + SMOKE_SPINS : v; }
 
-void smoke_ember(const SmokeWorld *w, int64_t t, int32_t *ex, int32_t *ey, int32_t *ez) {
-    int32_t x, y, z;
-    smoke_carried(w, t, &x, &y, &z);
-    const int64_t burnt = t < 0 ? 0 : (t > SMOKE_BURN ? SMOKE_BURN : t);
-    *ex = x; *ey = y;
-    *ez = z + SMOKE_TIP - (int32_t)(((int64_t)(SMOKE_TIP - SMOKE_END) * burnt) / SMOKE_BURN);
-}
-
-/* eight sites leave the magazine for the paper's edge at their own date, or go back */
-static void ember_gives(const SmokeWorld *w, Scratch *s, int64_t t, int sign) {
-    if (t < 0 || t >= SMOKE_BURN) return;
-    int32_t ex, ey, ez, ax, ay;
-    smoke_ember(w, t, &ex, &ey, &ez);
-    ember_air(w->seed[0], t, &ax, &ay);
-    for (int32_t i = (int32_t)t * SMOKE_PER_DATE; i < (int32_t)(t + 1) * SMOKE_PER_DATE; i++) {
-        int32_t ox, oy;
-        ember_ring(i, &ox, &oy);
-        ox += ax; oy += ay;
+/* the sites whose date this is leave the magazine for the paper's edge or for the breath, or go back */
+static void given(const SmokeWorld *w, Scratch *s, int32_t pull, int32_t first, int32_t end, int64_t t, int sign) {
+    if (first >= end) return;
+    SmokePose o;
+    smoke_pose(&s->plan, t, &o);
+    for (int32_t i = first; i < end; i++) {
+        int32_t at[3], spin[3];
+        smoke_birth(&s->plan, w->seed[0], i, pull, &o, t, at, spin);
         for (int f = 0; f < 2; f++) {
-            s->x[f][i] = into(s->x[f][i] + sign * (ex + ox - SMOKE_WX / 2), TWO_X);
-            s->y[f][i] = into(s->y[f][i] + sign * (ey + oy - SMOKE_WX / 2), TWO_X);
-            s->z[f][i] = into(s->z[f][i] + sign * ez, TWO_Z);
+            s->x[f][i] = into(s->x[f][i] + sign * (at[0] - SMOKE_WX / 2), TWO_X);
+            s->y[f][i] = into(s->y[f][i] + sign * (at[1] - SMOKE_WX / 2), TWO_X);
+            s->z[f][i] = into(s->z[f][i] + sign * at[2], TWO_Z);
+            s->cx[f][i] = spun(s->cx[f][i] + sign * spin[0]); s->cy[f][i] = spun(s->cy[f][i] + sign * spin[1]); s->cz[f][i] = spun(s->cz[f][i] + sign * spin[2]);
         }
+        if (sign > 0) s->walk[s->walked++] = i;
+    }
+}
+static void gives(const SmokeWorld *w, Scratch *s, int64_t t, int sign) {
+    if (t < 0) return;
+    const SmokePlan *p = &s->plan;
+    int32_t a = smoke_burnt(p, t), b = smoke_burnt(p, t + 1);
+    if (a < b && s->out[a] == s->born[a]) given(w, s, -1, a, b, t, sign);
+    for (int32_t k = p->pulls - 1; k >= 0 && k >= p->pulls - SMOKE_PULLS; k--) {
+        const SmokePull *u = &p->pull[k];
+        if (t < u->start || t >= u->start + u->span) continue;
+        const int64_t d = t - u->start;                                       /* parcel j comes at start + j span / count */
+        given(w, s, k, u->first + (int32_t)((d * u->count + u->span - 1) / u->span), u->first + (int32_t)(((d + 1) * u->count + u->span - 1) / u->span), t, sign);
     }
 }
 
@@ -314,35 +307,40 @@ static void wind(Scratch *s, int c, const Box *box, int px, int py, int pz) {
 
 /* v / 2^n in 64 bits, odd in v like the rest */
 FN int64_t l_round(int64_t v, int n) { return (v + ((INT64_C(1) << n) >> 1) + (v >> 63)) >> n; }
-enum { STIR_LOG2 = 13, STIR_R = 1 << STIR_LOG2 };                              /* a finger is eight cells wide */
+enum { STIR_LOG2 = 13, STIR_R = 1 << STIR_LOG2, STIR_TURN = 1, COOLED = 1000 };                              /* a finger is eight cells wide */
 
 /* ── one date ──────────────────────────────────────────────────────────────────────────────────── */
 
-/* sums do not know the order they were added in, so the order is free: it follows the cells, and is made anew now and then */
-static void walk_make(Scratch *s, int f, int32_t live) {
-    const int32_t *X = s->x[f], *Y = s->y[f], *Z = s->z[f];
+/* sums do not know the order they were added in, so the order is free: it follows the cells, and is made anew now and then.
+ * the walk is every parcel in the chamber at date t, and nothing else. */
+static void walk_make(Scratch *s, int f, int64_t t) {
+    const int32_t *X = s->x[f], *Y = s->y[f], *Z = s->z[f], *out = s->out;
+    const int32_t n = smoke_burnt(&s->plan, t);
     for (int32_t k = 0; k <= WALK_BINS; k++) s->bins[k] = 0;
 #define BIN(i) (((uint32_t)((Z[i] < SMOKE_WZ ? Z[i] : TWO_Z - 1 - Z[i]) >> (SMOKE_CELL + 1)) * (SMOKE_NX / 2) * (SMOKE_NY / 2)) \
     + ((uint32_t)((Y[i] < SMOKE_WX ? Y[i] : TWO_X - 1 - Y[i]) >> (SMOKE_CELL + 1)) * (SMOKE_NX / 2)) + (uint32_t)((X[i] < SMOKE_WX ? X[i] : TWO_X - 1 - X[i]) >> (SMOKE_CELL + 1)))
-    for (int32_t i = 0; i < live; i++) s->bins[BIN(i) + 1]++;
+    for (int32_t i = 0; i < n; i++) if (out[i] < t) s->bins[BIN(i) + 1]++;
     for (int32_t k = 0; k < WALK_BINS; k++) s->bins[k + 1] += s->bins[k];
-    for (int32_t i = 0; i < live; i++) s->walk[s->bins[BIN(i)]++] = i;
+    s->walked = (int32_t)s->bins[WALK_BINS];
+    for (int32_t i = 0; i < n; i++) if (out[i] < t) s->walk[s->bins[BIN(i)]++] = i;
 #undef BIN
-    s->walked = live;
 }
+FN int32_t dithered(int32_t v, int n, uint32_t h) { return (v + (int32_t)(h & ((1u << n) - 1u))) >> n; }
 
 static void smoke_date(SmokeWorld *w, Scratch *s, int dir) {
     const int64_t t = dir > 0 ? w->date : w->date - 1;                        /* the date entered, or undone */
     const int r = (int)(t & 1), m = r ^ 1;                                    /* the film read, the film moved */
-    int64_t up = (t + 1) * SMOKE_PER_DATE;
-    const int32_t live = up < 0 ? 0 : (up > SMOKE_N ? SMOKE_N : (int32_t)up);
-    if (dir > 0) ember_gives(w, s, t, +1);
-    else films_turn(s, t, live, -1);
+    const int32_t all = smoke_burnt(&s->plan, t + 1);                         /* every parcel out of the magazine is among the first `all` */
+    if (dir > 0) { if (!(t % WALK_EVERY) || s->walk_date != t) walk_make(s, r, t); gives(w, s, t, +1); s->walk_date = t + 1; }
+    else { films_turn(s, t, all, -1); walk_make(s, r, t + 1); s->walk_date = INT64_MIN; }
+    const int32_t live = s->walked;
+    const int third = live > 0 && s->plan.pulls && t >= s->plan.pull[0].start; /* until a breath has come nothing turns about the upright */
     if (live > 0) {
         const Level *l = &s->lv[0];
         int32_t *X = s->x[r], *Y = s->y[r], *Z = s->z[r];
         int32_t ylo = SMOKE_WX, yhi = 0, zlo = SMOKE_WZ, zhi = 0;
-        for (int32_t i = 0; i < live; i++) {
+        for (int32_t q = 0; q < live; q++) {
+            const int32_t i = s->walk[q];
             const int32_t y = Y[i] < SMOKE_WX ? Y[i] : TWO_X - 1 - Y[i], z = Z[i] < SMOKE_WZ ? Z[i] : TWO_Z - 1 - Z[i];
             if (y < ylo) ylo = y;
             if (y > yhi) yhi = y;
@@ -354,21 +352,21 @@ static void smoke_date(SmokeWorld *w, Scratch *s, int dir) {
         if (b.z0 < 0) b.z0 = 0;
         if (b.y1 > SMOKE_NY) b.y1 = SMOKE_NY;
         if (b.z1 > SMOKE_NZ) b.z1 = SMOKE_NZ;
-        if (!(t % WALK_EVERY) || s->walked > live || live - s->walked > 4096) walk_make(s, r, live);
-        else for (int32_t i = s->walked; i < live; i++) s->walk[i] = i;
-        int32_t *N = s->n, *B = s->b, *G0 = s->lv[0].w[0], *G1 = s->lv[0].w[1];
+        int32_t *N = s->n, *B = s->b, *G0 = s->lv[0].w[0], *G1 = s->lv[0].w[1], *G2 = s->lv[0].w[2];
         clear(N, l, &b); clear(B, l, &b); clear(G0, l, &b); clear(G1, l, &b);
+        if (third) clear(G2, l, &b);
         /* the smoke of film r is laid on the chamber: how much, how warm, how it turns */
         for (int32_t q = 0; q < live; q++) {
             const int32_t i = s->walk[q];
             const int32_t mx = X[i] >= SMOKE_WX, my = Y[i] >= SMOKE_WX, mz = Z[i] >= SMOKE_WZ;
             int32_t wx[4], wy[3], wz[3], d[3];
             const int32_t a = spline(mx ? TWO_X - 1 - X[i] : X[i], wx, d), c = spline(my ? TWO_X - 1 - Y[i] : Y[i], wy, d), e = spline(mz ? TWO_Z - 1 - Z[i] : Z[i], wz, d);
-            const int64_t age = t - i / SMOKE_PER_DATE;
+            const int64_t age = t - s->out[i] + (s->out[i] == s->born[i] ? 0 : COOLED);
             const int32_t h = age < SMOKE_AGES ? s->heat[age] : 0;
-            const int32_t gx = my ^ mz ? -s->cx[r][i] : s->cx[r][i], gy = mx ^ mz ? -s->cy[r][i] : s->cy[r][i];
-            const int32_t ax = gx < 0 ? -gx : gx, ay = gy < 0 ? -gy : gy;
-            const i4 sx4 = i4_set(gx < 0 ? -1 : 0), sy4 = i4_set(gy < 0 ? -1 : 0), vx = { wx[0], wx[1], wx[2], 0 };
+            const int32_t gx = (my ^ mz ? -s->cx[r][i] : s->cx[r][i]) * (1 << SMOKE_SPIN_LOG2), gy = (mx ^ mz ? -s->cy[r][i] : s->cy[r][i]) * (1 << SMOKE_SPIN_LOG2);
+            const int32_t gz = third ? (mx ^ my ? -s->cz[r][i] : s->cz[r][i]) * (1 << SMOKE_SPIN_LOG2) : 0;
+            const int32_t ax = gx < 0 ? -gx : gx, ay = gy < 0 ? -gy : gy, az = gz < 0 ? -gz : gz;
+            const i4 sx4 = i4_set(gx < 0 ? -1 : 0), sy4 = i4_set(gy < 0 ? -1 : 0), sz4 = i4_set(gz < 0 ? -1 : 0), vx = { wx[0], wx[1], wx[2], 0 };
             const int32_t at = at_index(l, a - 1, c - 1, e - 1);
             for (int kk = 0; kk < 3; kk++) for (int jj = 0; jj < 3; jj++) {
                 const int32_t o = at + (kk * SY + jj) * SX, u = (wz[kk] * wy[jj] + 128) >> 8;
@@ -377,12 +375,14 @@ static void smoke_date(SmokeWorld *w, Scratch *s, int dir) {
                 const i4 qx = (vx * ((ax * u + 2048) >> 12) + 32) >> 6, qy = (vx * ((ay * u + 2048) >> 12) + 32) >> 6;
                 i4_store(G0 + o, i4_load(G0 + o) + ((qx ^ sx4) - sx4));
                 i4_store(G1 + o, i4_load(G1 + o) + ((qy ^ sy4) - sy4));
+                if (gz) { const i4 qz = (vx * ((az * u + 2048) >> 12) + 32) >> 6; i4_store(G2 + o, i4_load(G2 + o) + ((qz ^ sz4) - sz4)); }
             }
         }
         ghosts_in(N, l, &b, 1, 1, 1); ghosts_in(B, l, &b, 1, 1, 1); ghosts_in(G0, l, &b, 1, -1, -1); ghosts_in(G1, l, &b, -1, 1, -1);
         ghosts_out(N, l, &b, 1, 1, 1); ghosts_out(B, l, &b, 1, 1, 1);
         wind(s, 0, &b, 1, -1, -1); wind(s, 1, &b, -1, 1, -1);
-        const int32_t *P0 = s->lv[0].p[0], *P1 = s->lv[0].p[1];
+        if (third) { ghosts_in(G2, l, &b, -1, -1, 1); wind(s, 2, &b, -1, -1, 1); }
+        const int32_t *P0 = s->lv[0].p[0], *P1 = s->lv[0].p[1], *P2 = s->lv[0].p[2];
         /* and read back where each parcel stands */
         for (int32_t q = 0; q < live; q++) {
             const int32_t i = s->walk[q];
@@ -390,18 +390,20 @@ static void smoke_date(SmokeWorld *w, Scratch *s, int dir) {
             int32_t wx[3], wy[3], wz[3], dx[3], dy[3], dz[3];
             const int32_t a = spline(mx ? TWO_X - 1 - X[i] : X[i], wx, dx), c = spline(my ? TWO_X - 1 - Y[i] : Y[i], wy, dy), e = spline(mz ? TWO_Z - 1 - Z[i] : Z[i], wz, dz);
             const int32_t at = at_index(l, a - 1, c - 1, e - 1);
-            i4 pv = i4_set(0), pd = pv, qv = pv, qw = pv, n4 = pv, bw = pv, bd = pv;
+            i4 pv = i4_set(0), pd = pv, qv = pv, qw = pv, n4 = pv, bw = pv, bd = pv, rd = pv, rw = pv;
             for (int kk = 0; kk < 3; kk++) for (int jj = 0; jj < 3; jj++) {
                 const int32_t o = at + (kk * SY + jj) * SX;
                 const int32_t ww = (wz[kk] * wy[jj] + 128) >> 8, zd = s_round(dz[kk] * wy[jj], 8), yd = s_round(wz[kk] * dy[jj], 8);
                 const i4 p = i4_load(P0 + o), p1 = i4_load(P1 + o), n = i4_load(N + o) >> 6, bb = i4_load(B + o) >> 6;
                 pv += p * zd; pd += p * yd; qv += p1 * zd; qw += p1 * ww;
                 n4 += n * ww; bw += bb * ww; bd += bb * yd;
+                if (third) { const i4 p2 = i4_load(P2 + o); rd += p2 * yd; rw += p2 * ww; }
             }
             pv = i4_round(pv, 10); pd = i4_round(pd, 10); qv = i4_round(qv, 10); qw = i4_round(qw, 10);
             n4 >>= 10; bw = i4_round(bw, 10); bd = i4_round(bd, 10);
-            const int32_t v = pv[0] * wx[0] + pv[1] * wx[1] + pv[2] * wx[2];
-            const int32_t u = -(qv[0] * wx[0] + qv[1] * wx[1] + qv[2] * wx[2]);
+            rd = i4_round(rd, 10); rw = i4_round(rw, 10);
+            const int32_t v = pv[0] * wx[0] + pv[1] * wx[1] + pv[2] * wx[2] - (rw[0] * dx[0] + rw[1] * dx[1] + rw[2] * dx[2]);
+            const int32_t u = rd[0] * wx[0] + rd[1] * wx[1] + rd[2] * wx[2] - (qv[0] * wx[0] + qv[1] * wx[1] + qv[2] * wx[2]);
             const int32_t h = (qw[0] * dx[0] + qw[1] * dx[1] + qw[2] * dx[2]) - (pd[0] * wx[0] + pd[1] * wx[1] + pd[2] * wx[2]);
             s->dx[i] = mx ? -s_round(u, SMOKE_WIND) : s_round(u, SMOKE_WIND);
             s->dy[i] = my ? -s_round(v, SMOKE_WIND) : s_round(v, SMOKE_WIND);
@@ -409,14 +411,17 @@ static void smoke_date(SmokeWorld *w, Scratch *s, int dir) {
             const int32_t nn = ((n4[0] * wx[0] + n4[1] * wx[1] + n4[2] * wx[2]) >> 10) + 1;
             const int32_t by = (bd[0] * wx[0] + bd[1] * wx[1] + bd[2] * wx[2]) / nn, bx = (bw[0] * dx[0] + bw[1] * dx[1] + bw[2] * dx[2]) / nn;
             s->near_n[i] = nn;
-            s->kx[i] = my ^ mz ? -s_round(by, SMOKE_LIFT) : s_round(by, SMOKE_LIFT);
-            s->ky[i] = mx ^ mz ? s_round(bx, SMOKE_LIFT) : -s_round(bx, SMOKE_LIFT);
+            uint32_t hash = ((uint32_t)i * UINT32_C(0x9E3779B1)) ^ ((uint32_t)t * UINT32_C(0x85EBCA77));
+            hash ^= hash >> 15; hash *= UINT32_C(0x2C1B3C6D); hash ^= hash >> 13;
+            s->kx[i] = dithered(my ^ mz ? -by : by, SMOKE_LIFT + SMOKE_SPIN_LOG2, hash);
+            s->ky[i] = dithered(mx ^ mz ? bx : -bx, SMOKE_LIFT + SMOKE_SPIN_LOG2, hash >> 8);
         }
         /* a finger drags the air: a stream function of its own speed, gone a few cells away, so nothing is compressed */
         int32_t f[5];
-        if (smoke_stirred(w, t, f)) {
-            const int32_t co = sin14((uint32_t)f[4] + 256u), si = sin14((uint32_t)f[4]);
-            for (int32_t i = 0; i < live; i++) {
+        if (smoke_stirred(t, f)) {
+            const int32_t co = smoke_sin(f[4] + 16384), si = smoke_sin(f[4]);
+            for (int32_t q = 0; q < live; q++) {
+                const int32_t i = s->walk[q];
                 const int32_t mx = X[i] >= SMOKE_WX, my = Y[i] >= SMOKE_WX, mz = Z[i] >= SMOKE_WZ;
                 const int32_t ax = 2 * (mx ? TWO_X - 1 - X[i] : X[i]) + 1 - SMOKE_WX, ay = 2 * (my ? TWO_X - 1 - Y[i] : Y[i]) + 1 - SMOKE_WX;   /* halves from the axis */
                 const int64_t pr = l_round((int64_t)ax * co - (int64_t)ay * si, 15) - f[0], pz = (mz ? TWO_Z - 1 - Z[i] : Z[i]) - f[1];
@@ -428,44 +433,55 @@ static void smoke_date(SmokeWorld *w, Scratch *s, int dir) {
                 const int64_t uz = l_round((int64_t)f[3] * g2, 16) + l_round(l_round(4 * cross * pr, 12) * g3, 16 + 2 * STIR_LOG2 - 12);
                 const int32_t ux = (int32_t)l_round(ur * co, 14), uy = -(int32_t)l_round(ur * si, 14);
                 s->dx[i] += mx ? -ux : ux; s->dy[i] += my ? -uy : uy; s->dz[i] += mz ? -(int32_t)uz : (int32_t)uz;
+                /* and the air goes on turning about the finger's edges when it has passed */
+                const int64_t turn = l_round(l_round(cross, STIR_LOG2) * g2, 16) * STIR_TURN, tx = l_round(-turn * si, 14 + 6), ty = l_round(-turn * co, 14 + 6);
+                s->kx[i] += (int32_t)(my ^ mz ? -tx : tx); s->ky[i] += (int32_t)(mx ^ mz ? -ty : ty);
             }
         }
         int32_t *MX = s->x[m], *MY = s->y[m], *MZ = s->z[m], *CX = s->cx[m], *CY = s->cy[m];
-        for (int32_t i = 0; i < live; i++) {
+        for (int32_t q = 0; q < live; q++) {
+            const int32_t i = s->walk[q];
             MX[i] = into(MX[i] + dir * s->dx[i], TWO_X); MY[i] = into(MY[i] + dir * s->dy[i], TWO_X); MZ[i] = into(MZ[i] + dir * s->dz[i], TWO_Z);
-            CX[i] = (int32_t)((uint32_t)(CX[i] + dir * s->kx[i]) << 13) >> 13; CY[i] = (int32_t)((uint32_t)(CY[i] + dir * s->ky[i]) << 13) >> 13;
+            CX[i] = spun(CX[i] + dir * s->kx[i]); CY[i] = spun(CY[i] + dir * s->ky[i]);
         }
     }
-    if (dir > 0) films_turn(s, t, live, +1);
-    else ember_gives(w, s, t, -1);
+    if (dir > 0) films_turn(s, t, all, +1);
+    else gives(w, s, t, -1);
     w->date += dir;
 }
 
-static int32_t registers_live(int64_t t) {                                    /* registers with a parcel out of the magazine at date t */
-    const int64_t n = t * SMOKE_PER_DATE;
-    return n <= 0 ? 0 : (n >= SMOKE_N ? SMOKE_REGISTERS : (int32_t)((n + SMOKE_SLOTS - 1) / SMOKE_SLOTS));
+static const SmokePlan *plan_of(const SmokeWorld *w, Scratch *s) {
+    if (s->plan.age != inputs_age() || !s->plan.rates) { smoke_plan(&s->plan, w->seed[0]); smoke_dates(&s->plan, s->born, s->out); }
+    return &s->plan;
+}
+const SmokePlan *smoke_plan_of(const SmokeWorld *w, void *scratch, const int32_t **born, const int32_t **out) {
+    Scratch *s = (Scratch *)scratch;
+    *born = s->born; *out = s->out;
+    return plan_of(w, s);
 }
 
 void smoke_run(SmokeWorld *w, void *scratch, int32_t dates) {
     Scratch *s = (Scratch *)scratch;
     const int64_t to = w->date + dates;
-    const int32_t n = registers_live(to > w->date ? to : w->date);
+    const SmokePlan *p = plan_of(w, s);
+    const int32_t n = (smoke_burnt(p, to > w->date ? to : w->date) + SMOKE_SLOTS - 1) / SMOKE_SLOTS;      /* registers with a parcel out of the magazine */
     for (int f = 0; f < 2; f++) film_open(w, s, f, n);
+    s->walk_date = INT64_MIN;
     for (int32_t k = 0; k < (dates < 0 ? -dates : dates); k++) smoke_date(w, s, dates < 0 ? -1 : 1);
     for (int f = 0; f < 2; f++) film_close(w, s, f, n);
-    const int64_t up = w->date * SMOKE_PER_DATE;
-    s->open_live = up < 0 ? 0 : (up > SMOKE_N ? SMOKE_N : (int32_t)up);
+    s->open_n = smoke_burnt(p, w->date); s->open_live = 0;
+    for (int32_t i = 0; i < s->open_n; i++) s->open_live += s->out[i] < w->date;
 }
 
 void smoke_arrive(SmokeWorld *w, void *scratch, const uint64_t seed[2]) {
     Scratch *s = (Scratch *)scratch;
-    w->date = 0; w->seed[0] = seed[0]; w->seed[1] = seed[1]; w->pad = 0; s->walked = 0;
+    w->date = 0; w->seed[0] = seed[0]; w->seed[1] = seed[1]; w->pad = 0; s->walked = 0; s->plan.rates = 0;
     int32_t *at = &s->field[0][0][0], *pt = &s->field[1][0][0];
     for (int v = 0; v < LV; v++) {
         Level *l = &s->lv[v];
         l->nx = SMOKE_NX >> v; l->ny = SMOKE_NY >> v; l->nz = SMOKE_NZ >> v; l->sx = l->nx + 4; l->sy = l->ny + 4;
         const int32_t size = l->sx * l->sy * (l->nz + 4);
-        for (int c = 0; c < 2; c++) { l->w[c] = at + c * (NODES + NODES / 4); l->p[c] = pt + c * (NODES + NODES / 4); }
+        for (int c = 0; c < 3; c++) { l->w[c] = at + c * (NODES + NODES / 4); l->p[c] = pt + c * (NODES + NODES / 4); }
         at += size; pt += size;
     }
     uint32_t h = 4096u << 16;                                                  /* heat halves every SMOKE_COOL dates */
@@ -477,33 +493,30 @@ void smoke_arrive(SmokeWorld *w, void *scratch, const uint64_t seed[2]) {
         head[0] = ONE;
         for (int32_t i = 0; i < SMOKE_SLOTS; i++) {
             const int32_t p = r * SMOKE_SLOTS + i;
-            s->x[f][p] = SMOKE_WX / 2; s->y[f][p] = SMOKE_WX / 2; s->z[f][p] = 0; s->cx[f][p] = 0; s->cy[f][p] = 0; s->order[f][r][i] = (uint8_t)i;
+            s->x[f][p] = SMOKE_WX / 2; s->y[f][p] = SMOKE_WX / 2; s->z[f][p] = 0; s->cx[f][p] = 0; s->cy[f][p] = 0; s->cz[f][p] = 0; s->order[f][r][i] = (uint8_t)i;
         }
     }
     for (int f = 0; f < 2; f++) film_close(w, s, f, SMOKE_REGISTERS);
-    s->open_live = 0;
+    s->open_live = 0; s->open_n = 0;
 }
 
-/* the middle of the films, folded into the chamber: where the light finds each parcel */
-int32_t smoke_places(const void *scratch, int32_t first, int32_t count, int32_t *x, int32_t *y, int32_t *z, int32_t *crowd) {
+/* the middle of its films, folded into the chamber: where the light finds a parcel, and how crowded it is there */
+int32_t smoke_place(const void *scratch, int32_t i, int32_t at[3]) {
     const Scratch *s = (const Scratch *)scratch;
-    if (first + count > s->open_live) count = s->open_live - first;
-    for (int32_t k = 0; k < count; k++) {
-        const int32_t i = first + k;
-        int32_t a = into(s->x[1][i] + halve(apart(s->x[0][i], s->x[1][i], TWO_X)), TWO_X), b = into(s->y[1][i] + halve(apart(s->y[0][i], s->y[1][i], TWO_X)), TWO_X);
-        int32_t c = into(s->z[1][i] + halve(apart(s->z[0][i], s->z[1][i], TWO_Z)), TWO_Z);
-        x[k] = a < SMOKE_WX ? a : TWO_X - 1 - a; y[k] = b < SMOKE_WX ? b : TWO_X - 1 - b; z[k] = c < SMOKE_WZ ? c : TWO_Z - 1 - c;
-        crowd[k] = s->near_n[i];
-    }
-    return count < 0 ? 0 : count;
+    const int32_t a = into(s->x[1][i] + halve(apart(s->x[0][i], s->x[1][i], TWO_X)), TWO_X), b = into(s->y[1][i] + halve(apart(s->y[0][i], s->y[1][i], TWO_X)), TWO_X);
+    const int32_t c = into(s->z[1][i] + halve(apart(s->z[0][i], s->z[1][i], TWO_Z)), TWO_Z);
+    at[0] = a < SMOKE_WX ? a : TWO_X - 1 - a; at[1] = b < SMOKE_WX ? b : TWO_X - 1 - b; at[2] = c < SMOKE_WZ ? c : TWO_Z - 1 - c;
+    return s->near_n[i];
 }
 const int32_t *smoke_density(const void *scratch) { return ((const Scratch *)scratch)->n; }
 int32_t smoke_live(const void *scratch) { return ((const Scratch *)scratch)->open_live; }
 void smoke_stats(const void *scratch, int32_t out[6]) {
     const Scratch *s = (const Scratch *)scratch;
     int32_t c = 0, d = 0, g = 0, p = 0; int64_t sum = 0;
-    for (int32_t i = 0; i < s->open_live; i++) {
-        int32_t v = s->cx[0][i] < 0 ? -s->cx[0][i] : s->cx[0][i]; if (v > c) c = v;
+    for (int32_t i = 0; i < s->open_n; i++) {
+        if (s->out[i] >= s->walk_date && s->walk_date > 0) continue;
+        int32_t v = s->cz[0][i] < 0 ? -s->cz[0][i] : s->cz[0][i]; if (v > c) c = v;
+        v = s->cx[0][i] < 0 ? -s->cx[0][i] : s->cx[0][i]; if (v > c) c = v;
         v = s->cy[0][i] < 0 ? -s->cy[0][i] : s->cy[0][i]; if (v > c) c = v;
         v = apart(s->x[0][i], s->x[1][i], TWO_X); v = v < 0 ? -v : v; if (v > d) d = v; sum += v;
         v = s->dz[i] < 0 ? -s->dz[i] : s->dz[i]; if (v > g) g = v;

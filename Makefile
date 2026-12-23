@@ -6,15 +6,15 @@ CC ?= cc
 LEAN ?= lean
 NODE ?= node
 CFLAGS := -std=c11 -Wall -Wextra -Werror -ffp-contract=off -DCOLONY_CAVITY_SHIM -Inative -Istack
-CORES := stack/liquidlight_core.c stack/softshell_core.c stack/qbit.c
-CAVITY := native/cavity.c native/cavity_dial.c native/cavity_link.c native/cavity_shell.c
-MODULE := native/cavity_shim.c
-SMOKE := native/smoke_cavity.c native/smoke_law.c native/smoke_light.c
+CORES := stack/liquidlight_core.c stack/qbit.c
+CAVITY := native/cavity.c native/cavity_dial.c native/cavity_lens.c native/cavity_link.c
+MODULE := native/cavity_shell.c native/cavity_shim.c
+SMOKE := $(wildcard native/smoke_*.c)
 
 .PHONY: all cavity smoke verify stack lean gates water beach brot fluid test clean
 all: smoke water beach brot fluid
 
-smoke: $(CAVITY) $(MODULE) $(SMOKE) $(CORES)
+smoke: $(CAVITY) $(MODULE) $(SMOKE) $(CORES) stack/softshell_core.c
 	$(NODE) tools/build.mjs smoke
 
 .build/%-o3: tools/meter.c $(CAVITY) $(CORES) $(wildcard native/*)
@@ -33,7 +33,9 @@ gates: smoke .build/smoke-o3 .build/smoke-o0
 	./.build/smoke-o3 entropy 1000 8000 32
 	./.build/smoke-o3 dial 200000
 	./.build/smoke-o3 lanes 900 1640 750
-	@for s in 1 2 3 4 5 6 7 8; do ./.build/smoke-o3 visit $$s 60 || exit 1; done
+	@for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./.build/smoke-o3 visit $$s 24 .build/visit-$$s.txt || exit 1; done
+	@for s in 13 14 15 16; do ./.build/smoke-o3 visit $$s 70 || exit 1; done
+	$(NODE) tools/meter.mjs smoke link $$(ls .build/visit-*.txt)
 	@a=$$(./.build/smoke-o3 digest 1200); b=$$(./.build/smoke-o0 digest 1200); c=$$($(NODE) tools/meter.mjs smoke digest 1200 | sed 's/ faults 0//'); echo "$$a"; [ "$$a" = "$$b" ] && [ "$$a" = "$$c" ] && echo "-O3, -O0 and the module stand on one digest"
 verify: stack lean gates
 

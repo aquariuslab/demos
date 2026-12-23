@@ -1,10 +1,10 @@
 /* cavity.h: one instrument in one zero-import module.
  *
  * the module is instantiated once for the page and once for each lane. the page's instance is the cut: it holds the shell,
- * the clock and the registers of the inputs, and writes one order a frame. one lane holds the world and steps it. the
- * others hold the light, each its own rows. what the world shows of a date is written once and read by every lane, one
- * frame behind, so the law and the light close side by side. the bus between them is the order, the answers, the input
- * registers, two such sights and one plate. */
+ * the clock and the registers of the inputs, and writes the orders. one lane holds the world and steps it at its own pace.
+ * the others hold the light, each its own rows. what the world shows of a date is a sight: it is written once and read by
+ * every lane, and a frame stands between two of them, so the glass moves at the pace of the display whatever the law
+ * takes. the bus is two orders, the answers, the input registers, four sights and two plates. */
 #ifndef CAVITY_H
 #define CAVITY_H
 #include <stdint.h>
@@ -23,7 +23,10 @@ typedef struct {                        /* 128 bytes, the cut's word to every la
     uint32_t visit;                     /* steps when the world must arrive anew */
     uint32_t ask;                       /* 1 the dial, 2 the digest and every audit */
     uint32_t dial[2];                   /* log2 of the labels, log2 of one over the accuracy */
-    uint32_t pad[12];
+    uint32_t sight[2];                  /* the two sights a frame stands between, by their number */
+    int32_t  open[2];                   /* the rows between which the surface is clear of the browser and of the controls */
+    int32_t  between;                   /* how far the frame stands from the first of its two dates to the second, in 1/65,536 */
+    uint32_t pad[7];
 } CavityOrder;
 
 typedef struct {                        /* 128 bytes, a lane's answer. the first word is written last. */
@@ -66,12 +69,33 @@ typedef struct { int64_t date; int32_t dir; uint64_t seed[2]; int32_t view[CAVIT
 uint32_t link_write(const CavityVisit *v, uint32_t origin, char *out);              /* characters written; 0 when it no longer fits */
 int32_t  link_read(const char *in, uint32_t n, uint32_t origin, CavityVisit *v);    /* flips the inputs into the log; < 0 refuses */
 
+/* ── digits ────────────────────────────────────────────────────────────────────────────────────── */
+
+int32_t  cavity_digits(char *out, uint64_t v);                              /* in groups of three. each returns the bytes it wrote */
+int32_t  cavity_fixed(char *out, uint32_t v65536, uint32_t places);
+int32_t  cavity_words(char *out, const char *text);
+
+/* ── the lens ──────────────────────────────────────────────────────────────────────────────────── */
+
+typedef struct { float F, cx, cy, at[3], right[3], up[3], ahead[3], dist, under; } CavityLens;     /* under: how far below its middle the glass ends, a unit away */
+typedef struct {                        /* how an instrument is seen when it arrives, in its own widths */
+    float   at[3], dist, tall, wide, low, least;          /* where the lens looks and from how far; what the open part holds; the ground; how low the lens may go */
+    int32_t turn, tilt, tilts[2], zooms[2], roam;
+} CavityHome;
+extern const CavityHome law_home;
+void     cavity_sine(int32_t turn65536, float *s, float *c);
+void     cavity_lens(CavityLens *o, int32_t w, int32_t h, const int32_t open[2], const int32_t view[CAVITY_VIEW]);
+int      cavity_see(const CavityLens *l, const float p[3], float at[3]);             /* a place on the glass, and one over its depth */
+int      cavity_lens_hands(int32_t view[CAVITY_VIEW], int32_t w, int32_t h, const int32_t open[2], int32_t dpr16, const float (*at)[2], int32_t hands, float ms);
+void     cavity_lens_home(void);
+void     cavity_lens_near(int32_t view[CAVITY_VIEW], int32_t by);
+
 /* ── what an instrument links: its law, its light and its touch ────────────────────────────────── */
 
 #define LAW_DOWN 0
 #define LAW_HELD 1
 #define LAW_UP   2
-typedef struct { int32_t id, phase, x, y, x0, y0, w, h, dpr16; int64_t date; int32_t *view; int32_t mode, word[4]; int64_t last; uint64_t last_word; } CavityHand;
+typedef struct { int32_t id, phase, x, y, x0, y0, w, h, dpr16, open[2], held_ms; int64_t date; int32_t *view; int32_t mode, word[4]; int64_t last; uint64_t last_word; } CavityHand;
 
 extern const uint32_t law_origin;                       /* the first digit of every bank: 2 fluid, 3 water, 4 beach, 5 brot, 6 smoke */
 extern const int32_t  law_pace;                         /* dates a second */
@@ -84,13 +108,18 @@ int64_t  law_date(const void *world);
 uint32_t law_live(const void *world);
 void     law_digest(const void *world, uint64_t out[2]);
 uint32_t law_audit(const void *world);                  /* faults found */
-void     law_labels(const void *world, uint32_t labels_log2, uint32_t *counts);
+void     law_labels(const void *world, uint32_t labels_log2, int64_t before, uint32_t *counts);   /* of what came into the world before a date */
 int32_t  law_read(const void *world, const CavityOrder *o, int32_t out[CAVITY_READINGS - 4]);   /* its own further readings */
 uint64_t law_sight_bytes(void);
 uint32_t law_see(const void *world, void *sight);        /* all the light needs of this date; returns the bytes written */
 int64_t  law_sight_date(const void *sight);
 uint64_t law_light_bytes(int32_t w, int32_t h, int32_t lane, int32_t lanes);
 int32_t  law_light_mount(void *light, int32_t w, int32_t h, int32_t lane, int32_t lanes);
-uint32_t law_light(void *light, const void *sight, const int32_t view[CAVITY_VIEW]);
-int32_t  law_touch(CavityHand *h);                      /* 1 when the touch is an act in time, 2 when it only moves the view */
+/* the frame between two dates it was shown. returns the observers that changed. */
+uint32_t law_light(void *light, const void *a, const void *b, float between, int32_t w, int32_t h, const CavityOrder *o);
+int32_t  law_touch(CavityHand *h);                      /* 0 when the hand is not on anything of the instrument's: then it moves the lens */
+void     law_button(const CavityHand *h);               /* the instrument's own button, down and up */
+int32_t  law_fill(int64_t date);                        /* how full the ring of the button is, in 1/65,536 */
+int32_t  law_line(char *out, const int32_t reading[CAVITY_READINGS], int64_t date);   /* the instrument's own line of digits; the characters written */
+void     cavity_act(void);                              /* a hand acts: what stood after its date gives way, and time goes forward */
 #endif

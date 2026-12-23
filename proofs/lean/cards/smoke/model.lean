@@ -64,6 +64,28 @@ theorem smoke_date_bijective (n : film) (hn : ∀ i, 0 < n i) (wind : film → f
     · exact ⟨unkick_lawful n _ _ hn, hw.2⟩
     · exact ⟨hw.1, unkick_lawful n _ _ hn⟩
 
+/-! what the paper and the lips give: at its date a parcel leaves the magazine, in both films by the same amount. the amount
+is a function of the date and of the hands and never of a film, so taking it away again is exact. a whole date gives, lets
+one film's wind move the other and turns the two about each other. its undoing is the three undone in the other order. -/
+
+def give (n g : film) (w : world) : world := ⟨kick n g w.a, kick n g w.b⟩
+def take (n g : film) (w : world) : world := ⟨unkick n g w.a, unkick n g w.b⟩
+theorem give_ok (n : film) (hn : ∀ i, 0 < n i) (g : film) (w : world) : ok n (give n g w) :=
+  ⟨kick_lawful n _ _ hn, kick_lawful n _ _ hn⟩
+theorem take_give (n g : film) (w : world) (h : ok n w) : take n g (give n g w) = w := by
+  simp only [take, give, unkick_kick n _ _ h.1, unkick_kick n _ _ h.2]
+theorem give_take (n g : film) (w : world) (h : ok n w) : give n g (take n g w) = w := by
+  simp only [take, give, kick_unkick n _ _ h.1, kick_unkick n _ _ h.2]
+
+def whole (n g : film) (wind : film → film) (even : Bool) (turn : world → world) (w : world) : world :=
+  turn (date n wind even (give n g w))
+def unwhole (n g : film) (wind : film → film) (even : Bool) (back : world → world) (w : world) : world :=
+  take n g (undate n wind even (back w))
+theorem whole_date_returns (n : film) (hn : ∀ i, 0 < n i) (g : film) (wind : film → film) (e : Bool) (turn back : world → world)
+    (h : ∀ w, ok n w → back (turn w) = w) (w : world) (hw : ok n w) : unwhole n g wind e back (whole n g wind e turn w) = w := by
+  unfold unwhole whole
+  rw [h _ (date_ok n hn wind e _ (give_ok n hn g w)), undate_date n wind e _ (give_ok n hn g w), take_give n g w hw]
+
 /-! a visit: the hands are a function of the date, and a date sees the hands up to itself -/
 
 /-- `k` dates out from arrival. the wind of date `t` may read every hand laid at or before `t`. -/
@@ -142,6 +164,20 @@ theorem bank_exact (o d : Nat) (h : d < 10 ^ 14) : (o * 10 ^ 14 + d) / 10 ^ 14 =
 /-- so the sites of two origins are never the same site, and one register carries them all -/
 theorem origins_apart (o p d e : Nat) (hd : d < 10 ^ 14) (he : e < 10 ^ 14) (h : o * 10 ^ 14 + d = p * 10 ^ 14 + e) : o = p ∧ d = e := by omega
 
+/-- three circulations of 7,873 steps stand in one offset beside the three sides and the name, and each comes back out -/
+theorem circulations_exact (x y z s : Nat) (hx : x < 7873) (hy : y < 7873) (hs : s < 2048) :
+    ((x + 7873 * (y + 7873 * z)) * 2048 + s) % 2048 = s ∧ ((x + 7873 * (y + 7873 * z)) * 2048 + s) / 2048 % 7873 = x ∧
+    ((x + 7873 * (y + 7873 * z)) * 2048 + s) / 2048 / 7873 % 7873 = y ∧ ((x + 7873 * (y + 7873 * z)) * 2048 + s) / 2048 / 7873 / 7873 = z := by
+  have a : ((x + 7873 * (y + 7873 * z)) * 2048 + s) / 2048 = x + 7873 * (y + 7873 * z) := by omega
+  have b : (x + 7873 * (y + 7873 * z)) / 7873 = y + 7873 * z := by omega
+  refine ⟨by omega, ?_, ?_, ?_⟩
+  · rw [a]; omega
+  · rw [a, b]; omega
+  · rw [a, b]; omega
+/-- and the largest of them stands below the radix -/
+theorem circulations_fit (x y z s : Nat) (hx : x < 7873) (hy : y < 7873) (hz : z < 7873) (hs : s < 2048) :
+    (x + 7873 * (y + 7873 * z)) * 2048 + s < 10 ^ 15 := by omega
+
 /-- what the parcels lay on the chamber is a sum, so the order they are visited in never shows -/
 theorem walk_is_free (f : Nat → Int) (l m : List Nat) (h : l.Perm m) : (l.map f).sum = (m.map f).sum := by
   induction h with
@@ -156,6 +192,7 @@ theorem bins_multiple_of_four (x : Nat) : (x + 3) / 4 * 4 % 4 = 0 ∧ x ≤ (x +
 end smoke
 
 #print axioms smoke.smoke_date_bijective
+#print axioms smoke.whole_date_returns
 #print axioms smoke.smoke_visit_returns
 #print axioms smoke.the_past_stands
 #print axioms smoke.shear_returns
@@ -165,5 +202,7 @@ end smoke
 #print axioms smoke.side_in_the_box
 #print axioms smoke.bank_exact
 #print axioms smoke.origins_apart
+#print axioms smoke.circulations_exact
+#print axioms smoke.circulations_fit
 #print axioms smoke.walk_is_free
 #print axioms smoke.bins_multiple_of_four

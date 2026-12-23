@@ -1,26 +1,28 @@
-/* smoke_light.h: the query of the smoke */
+/* smoke_light.h: what the law shows the light, and the query */
 #ifndef SMOKE_LIGHT_H
 #define SMOKE_LIGHT_H
+#include "cavity.h"
 #include "smoke.h"
 
-#define SMOKE_MASS   1.25f       /* optical depth of a parcel over a cell of one 256th of the chamber's width */
-#define SMOKE_THICK  0.0163f    /* cells a sheet thickens by, a root of a date */
-#define SMOKE_FIRE   0.55f
-#define SMOKE_SPREAD 1.25f      /* a parcel's sigma, in gaps to its neighbours */
-#define SMOKE_SHEET  3.4f       /* cells of the chamber a cell of the skin may span and still be a sheet */
-#define SMOKE_SHADOW 0.026f     /* optical depth along the key light, a parcel a cell */
-#define SMOKE_MIRROR 0.165f     /* widths of the chamber the black glass mirrors before it is gone */
+/* ── all the light needs of a date, in widths of the chamber ───────────────────────────────────── */
+
+enum { SMOKE_BREATH = 32768 };                            /* added to the age of a parcel that came from the lips */
+typedef struct {
+    int64_t  date;
+    int32_t  n, flakes;                                  /* parcels below n may be seen */
+    float    foot[3], axis[3], tip[3], length;           /* the cigarette; from its foot to the burning line */
+    float    ash, bend[3];                               /* the ash still on it, and how far its end leans out */
+    float    fire, lungs, pull;                          /* how hard it is drawn on, 1 at rest; how full the lungs are; how near the lips it is */
+    int32_t  salt, still;                                /* the grain of this ash; steps when anything solid has moved */
+    float    pad[9];
+    uint16_t thick[SMOKE_NZ / 2][SMOKE_NY / 2][SMOKE_NX / 2];      /* parcels in eight cells, 1/1024 */
+    float    flake[SMOKE_FLAKES][4];                     /* x, y, z, and the size in places plus the heat */
+    float    parcel[SMOKE_N][4];                         /* x, y, z, and the age in dates plus an eighth of the gap in cells; below zero it is not seen */
+} SmokeSight;
+_Static_assert(sizeof(SmokeSight) % 16 == 0, "the sight is laid in fours");
 
 uint64_t smoke_light_bytes(int32_t w, int32_t h, int32_t lane, int32_t lanes, int32_t stripe);
 int32_t  smoke_light_mount(void *mem, int32_t w, int32_t h, int32_t lane, int32_t lanes, int32_t stripe);
-void     smoke_light_view(int32_t w, int32_t h, int32_t turn, float *s, float *cx, float *cy, float *c, float *n);   /* the camera of a surface */
-void     smoke_light_turn(void *mem, int32_t turn1024);
-typedef struct {
-    int64_t  date;
-    int32_t  live, ember[3];
-    uint32_t pad[2];
-    uint16_t thick[SMOKE_NZ / 2][SMOKE_NY / 2][SMOKE_NX / 2];      /* parcels in eight cells, 1/1024 */
-    uint16_t parcel[SMOKE_N][4];                                   /* x, y, z / 2, crowd */
-} SmokeSight;
-uint32_t smoke_light_frame(void *mem, const SmokeSight *see, int32_t turn);   /* observers changed */
+/* the frame between two dates, `between` of the way from a to b. returns observers changed. */
+uint32_t smoke_light_frame(void *mem, const SmokeSight *a, const SmokeSight *b, float between, const CavityLens *lens);
 #endif

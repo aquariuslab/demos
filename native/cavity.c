@@ -7,9 +7,9 @@
 #define LANE_ORIGIN UINT64_C(100000000000000)
 
 static struct {
-    uint32_t role, lane, lanes, w, h, visit, log_age, arrived, sight_n;
-    uint8_t *world, *sight, *light, *arena;
-    uint32_t span[3], row;
+    uint32_t role, lane, lanes, w, h, visit, log_age, arrived, sight_n, mounts;
+    uint8_t *world, *sight[2], *light, *arena;
+    uint32_t span[3], row, was[4];
     CavityOrder order;
     CavityAnswer answer;
 } C __attribute__((aligned(16)));
@@ -41,24 +41,25 @@ static LlConfig lattice(uint32_t w, uint32_t h, uint32_t lane, uint32_t lanes) {
     return c;
 }
 
-static uint64_t parts(uint32_t w, uint32_t h, uint32_t lane, uint32_t lanes, uint32_t role, uint64_t at[4]) {
+static uint64_t parts(uint32_t w, uint32_t h, uint32_t lane, uint32_t lanes, uint32_t role, uint64_t at[5]) {
     const LlConfig c = lattice(w, h, lane, lanes);
     at[0] = role & CAVITY_LAW ? up64(law_bytes()) : 0u;
     at[1] = up64(law_sight_bytes());
+    at[4] = role & CAVITY_LIGHT ? at[1] : 0u;
     at[2] = role & CAVITY_LIGHT ? up64(law_light_bytes((int32_t)w, (int32_t)h, (int32_t)lane, (int32_t)lanes)) : 0u;
     at[3] = role & CAVITY_LIGHT ? up64(ll_arena_bytes(&c)) : 0u;
-    return at[0] + at[1] + at[2] + at[3];
+    return at[0] + at[1] + at[4] + at[2] + at[3];
 }
-CV_API uint64_t cavity_bytes(uint32_t w, uint32_t h, uint32_t lane, uint32_t lanes, uint32_t role) { uint64_t at[4]; return parts(w, h, lane, lanes, role, at); }
+CV_API uint64_t cavity_bytes(uint32_t w, uint32_t h, uint32_t lane, uint32_t lanes, uint32_t role) { uint64_t at[5]; return parts(w, h, lane, lanes, role, at); }
 
 /* a lane mounts once a surface. the world stands at the foot of its slab and keeps its date when the surface changes. */
 CV_API int32_t cavity_mount(uint32_t w, uint32_t h, uint32_t lane, uint32_t lanes, uint32_t role) {
-    uint64_t at[4];
+    uint64_t at[5];
     const LlConfig c = lattice(w, h, lane, lanes);
     uint8_t *base = (uint8_t *)cavity_place(parts(w, h, lane, lanes, role, at));
     if (!base || !w || !h || lane >= lanes || lanes >= CAVITY_LANES || (C.role && C.role != role)) return -1;
-    C.world = base; C.sight = base + at[0]; C.light = C.sight + at[1]; C.arena = C.light + at[2];
-    C.role = role; C.lane = lane; C.lanes = lanes; C.w = w; C.h = h;
+    C.world = base; C.sight[0] = base + at[0]; C.sight[1] = at[4] ? C.sight[0] + at[1] : C.sight[0]; C.light = C.sight[1] + (at[4] ? at[4] : at[1]); C.arena = C.light + at[2];
+    C.mounts++; __builtin_memset(C.was, 0, sizeof C.was); C.role = role; C.lane = lane; C.lanes = lanes; C.w = w; C.h = h;
     __builtin_memset(&C.answer, 0, sizeof C.answer);              /* a new surface has shown nothing yet */
     if (!(role & CAVITY_LIGHT)) return 0;
     if (ll_init(C.arena, at[3], &c) != 0) return -2;
@@ -71,21 +72,21 @@ CV_API uint64_t     *cavity_log(void)    { return inputs_log()[0]; }
 
 /* ── a lane's frame ────────────────────────────────────────────────────────────────────────────── */
 
-/* steps the world to the order's date, or undoes it there, reads the dial and writes what the light needs. returns the
- * dates it took. */
-CV_API int32_t cavity_law(void) {
+/* steps the world to the order's date, or undoes it there, reads the dial and writes what the light needs into one of its
+ * two sights. returns the dates it took. */
+CV_API int32_t cavity_law(uint32_t into) {
     if (!C.arrived || C.visit != C.order.visit) { law_arrive(C.world, C.order.seed); C.visit = C.order.visit; C.arrived = 1; }
     if (C.log_age != C.order.log_age) { inputs_read(C.order.registers); C.log_age = C.order.log_age; }
     const int32_t d = (int32_t)(C.order.date - law_date(C.world));
     if (d) law_run(C.world, d);
-    C.sight_n = law_see(C.world, C.sight);
+    C.sight_n = law_see(C.world, C.sight[into & 1u]);
     CavityAnswer *a = &C.answer;
     a->date = law_date(C.world); a->live = law_live(C.world); a->faults = 0;
     if (C.order.ask & 1u) {
         static uint32_t counts[4096];
         CavityReading r;
         const uint32_t labels = C.order.dial[0] > 12u ? 12u : C.order.dial[0];
-        law_labels(C.world, labels, counts);
+        law_labels(C.world, labels, INT64_MAX, counts);
         dial_look(counts, labels, a->live, C.order.dial[1], (uint64_t)a->date ^ C.order.seed[0], &r);
         a->reading[0] = (int32_t)(r.read * 65536. + 0.5); a->reading[1] = (int32_t)(r.exact * 65536. + 0.5);
         a->reading[2] = (int32_t)r.price; a->reading[3] = (int32_t)((double)r.bin * 65536. / (double)r.bins);
@@ -94,16 +95,21 @@ CV_API int32_t cavity_law(void) {
     if (C.order.ask & 2u) { law_digest(C.world, a->digest); a->faults = law_audit(C.world) + (uint32_t)inputs_audit(); }
     return d;
 }
-CV_API uint8_t *cavity_sight(void) { return C.sight; }
+CV_API uint8_t *cavity_sight(uint32_t i) { return C.sight[i & 1u]; }
 CV_API uint32_t cavity_sight_n(void) { return C.sight_n; }
 CV_API uint32_t cavity_sight_room(void) { return (uint32_t)up64(law_sight_bytes()); }
 
-CV_API uint32_t cavity_light(void) {
+CV_API uint32_t cavity_light(uint32_t a_, uint32_t b) {
+    /* a frame that asks nothing new costs nothing */
+    static CavityOrder last; static uint32_t shown;
+    int same = shown == C.mounts && last.sight[0] == C.order.sight[0] && last.sight[1] == C.order.sight[1] && last.between == C.order.between && last.open[0] == C.order.open[0] && last.open[1] == C.order.open[1] && !(C.order.ask & 2u);
+    for (int i = 0; i < CAVITY_VIEW; i++) same &= last.view[i] == C.order.view[i];
+    last = C.order; shown = C.mounts;
     ll_frame_begin(0);
-    const uint32_t n = law_light(C.light, C.sight, C.order.view);
+    const uint32_t n = same ? 0u : law_light(C.light, C.sight[a_ & 1u], C.sight[b & 1u], (float)C.order.between * (1.f / 65536.f), (int32_t)C.w, (int32_t)C.h, &C.order);
     ll_frame_end();
     CavityAnswer *a = &C.answer;
-    a->date = law_sight_date(C.sight); a->moved = n;
+    a->date = law_sight_date(C.sight[C.order.between < 32768 ? a_ & 1u : b & 1u]); a->moved = n;
     if (!(C.role & CAVITY_LAW)) a->faults = 0;
     for (uint32_t i = 0; i < 4; i++) a->rect[i] = ll_present_rect(i);
     if (C.order.ask & 2u) a->faults += ll_parity_scan() + (ll_seal_audit() != 1);
@@ -112,10 +118,13 @@ CV_API uint32_t cavity_light(void) {
 }
 CV_API void cavity_spent(uint32_t law_us, uint32_t light_us) { C.answer.law_us = law_us; C.answer.light_us = light_us; }
 
-/* the next run of changed bytes: where it stands here, where it goes on the plate, how long it is. 0 when none is left. */
+/* the next run of changed bytes: where it stands here, where it goes on the plate, how long it is. 0 when none is left.
+ * there are two plates and a frame goes on the one the page does not read, so it carries what the last frame changed too. */
 CV_API const uint32_t *cavity_span(void) {
-    const uint32_t y0 = C.answer.rect[1], y1 = C.answer.rect[3];
-    if (C.answer.rect[0] >= C.answer.rect[2]) return (const uint32_t *)0;
+    const uint32_t *a = C.answer.rect, *b = C.was;
+    uint32_t y0 = a[0] < a[2] ? a[1] : C.h, y1 = a[0] < a[2] ? a[3] : 0u;
+    if (b[0] < b[2]) { if (b[1] < y0) y0 = b[1]; if (b[3] > y1) y1 = b[3]; }
+    if (y0 >= y1) { for (int i = 0; i < 4; i++) C.was[i] = a[i]; return (const uint32_t *)0; }
     if (C.row < y0) C.row = y0;
     while (C.row < y1) {
         const uint32_t y = C.row, s = y >> CAVITY_STRIPE_LOG2;
@@ -127,6 +136,7 @@ CV_API const uint32_t *cavity_span(void) {
         C.span[0] = (uint32_t)(uintptr_t)from; C.span[1] = y * C.w * 4u; C.span[2] = (end - y) * C.w * 4u;
         return C.span;
     }
+    for (int i = 0; i < 4; i++) C.was[i] = a[i];
     return (const uint32_t *)0;
 }
 const void *cavity_world(void) { return C.world; }
@@ -151,6 +161,7 @@ static CavityInput site_of(const uint64_t s[2]) {
 }
 void inputs_read(uint32_t registers) {
     for (int c = 0; c < 8; c++) open_n[c] = 0;
+    log_age++;
     log_registers = registers > CAVITY_LOG ? CAVITY_LOG : registers; log_count = 0;
     for (uint32_t r = 0; r < log_registers; r++) {
         q_bind(log_[r]);
