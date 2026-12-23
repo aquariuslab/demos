@@ -21,7 +21,7 @@ static struct {
     uint32_t node[NODES];
     int32_t reading[CAVITY_READINGS];
     CavityHand hand[HANDS]; int32_t on[HANDS]; uint32_t down_ms[HANDS], tap_ms; int32_t tap_x, tap_y;
-    uint32_t frames, frames_ms, fps, work_us, guide_ms;
+    uint32_t frames, frames_ms, fps, work_us, guide_ms, said, every, rested, owed, hot_ms, cool_ms;    /* the glass is asked at every, or at every other, opportunity */
     char text[NODES][96]; uint32_t text_n[NODES];
     char link[5600];
 } S;
@@ -197,7 +197,8 @@ static int call(uint32_t passed) {
         if (!due && S.sent) return 0;
     } else {
         if (S.held && S.sent) return 0;
-        const int32_t fits = (int32_t)(30000u / us), want = (int32_t)((passed * (uint32_t)law_pace + 400u) / 1000u);
+        /* a law that would take the whole of the time it has goes slower instead: it never holds its lane for more than two thirds */
+        const int32_t fits = (int32_t)(30000u / us), want = (int32_t)((passed * (uint32_t)law_pace * (us > 11000u ? 11000u : 1u) / (us > 11000u ? us : 1u) + 400u) / 1000u);
         due = want > fits ? fits : want;
         if (due < 1) due = 1;
         due *= S.dir;
@@ -231,7 +232,7 @@ CV_API uint32_t cavity_cut(uint32_t ms, uint32_t lanes) {
         if (a->rect[3] > S.rect[3]) S.rect[3] = a->rect[3];
         did |= DID_GLASS;
     }
-    if (S.asked) S.light_us = (3u * S.light_us + light_us) / 4u;
+    if (S.asked && !S.rested) S.light_us = (3u * S.light_us + light_us) / 4u;
     const CavityAnswer *law = &answers[CAVITY_LAWS];
     if (S.called && law->number == S.called && S.made != S.called) {
         S.made = S.called;
@@ -240,7 +241,14 @@ CV_API uint32_t cavity_cut(uint32_t ms, uint32_t lanes) {
     }
     uint32_t passed = S.seen_ms ? ms - S.ms : 16u;
     S.ms = ms; S.seen_ms = 1;
-    S.frames++; S.frames_ms += passed;
+    /* a machine that is too slow for it, or has grown too hot, draws every other opportunity, and all of them again when it has cooled */
+    S.hot_ms = S.light_us > 12000u ? S.hot_ms + passed : 0u; S.cool_ms = S.light_us < 7500u ? S.cool_ms + passed : 0u;
+    if (S.hot_ms > 900u) { S.every = 1; S.hot_ms = 0; }
+    if (S.cool_ms > 4000u) S.every = 0;
+    S.owed = S.owed + passed > 66u ? 66u : S.owed + passed;
+    const int rests = S.every && !S.rested;
+    S.rested = (uint32_t)rests;
+    S.frames += !rests; S.frames_ms += passed;
     if (S.frames_ms >= 500u) { S.fps = (S.frames * 1000u + S.frames_ms / 2u) / S.frames_ms; S.work_us = S.light_us > S.date_us ? S.light_us : S.date_us; S.frames = 0; S.frames_ms = 0; }
     if (passed > 50u) passed = 50u;
     S.guide_ms = S.guide_ms > passed ? S.guide_ms - passed : 0u;
@@ -254,11 +262,11 @@ CV_API uint32_t cavity_cut(uint32_t ms, uint32_t lanes) {
         const int32_t was = h->phase, r = law_touch(h);
         if (was == LAW_UP && r == 0) S.on[k] = FREE;
     }
-    cavity_lens_hands(S.order.view, (int32_t)S.w, (int32_t)S.h, S.order.open, (int32_t)S.dpr16, (const float (*)[2])lens, on, (float)passed);
+    if (!rests) cavity_lens_hands(S.order.view, (int32_t)S.w, (int32_t)S.h, S.order.open, (int32_t)S.dpr16, (const float (*)[2])lens, on, (float)S.owed);
     /* the glass moves along the row of sights at the pace of the law's own clock, and eases when the law is behind */
-    if (S.made) {
+    if (S.made && !rests) {
         const int64_t last = (int64_t)S.made << 16, lead = last - S.at;
-        int64_t step = S.seeking || S.held ? lead : (int64_t)passed * law_pace * 65536 / 1000 / (S.dates ? (int64_t)S.dates : 1);
+        int64_t step = S.seeking || S.held ? lead : (int64_t)S.owed * law_pace * 65536 / 1000 / (S.dates ? (int64_t)S.dates : 1);
         if (step > lead) step = lead;
         if (lead < 52428 && !S.seeking && !S.held) step = step * lead / 52428;
         if (S.at < 65536) S.at = 65536;
@@ -267,12 +275,15 @@ CV_API uint32_t cavity_cut(uint32_t ms, uint32_t lanes) {
         S.order.sight[0] = a; S.order.sight[1] = b; S.order.between = b > a ? (int32_t)(S.at & 65535) : 65536;
         S.order.date = S.shown[(S.order.between < 32768 ? a : b) % SIGHTS];
     }
+    if (!rests) S.owed = 0;
     if (call(passed)) did |= DID_LAW;
     S.asked = S.made != 0;
     if (S.log_sent != inputs_age()) { S.log_sent = inputs_age(); did |= DID_LOG; }
     /* the shell */
     const int64_t shown = S.order.date;
-    {
+    const int says = !S.said || ms - S.said >= 125u;                                  /* digits are read, not watched: eight times a second */
+    if (says) {
+        S.said = ms ? ms : 1u;
         char *o = S.text[N_LINE]; int32_t n = plain(o, S.w); n += cavity_words(o + n, " \xC3\x97 "); n += plain(o + n, S.h);
         if (S.fps) { n += cavity_words(o + n, "  \xC2\xB7  "); n += cavity_digits(o + n, S.fps); n += cavity_words(o + n, " fps  \xC2\xB7  "); n += cavity_fixed(o + n, (uint32_t)((uint64_t)S.work_us * 65536u / 1000u), 1); n += cavity_words(o + n, " ms"); }
         S.text_n[N_LINE] = (uint32_t)n;
@@ -280,7 +291,9 @@ CV_API uint32_t cavity_cut(uint32_t ms, uint32_t lanes) {
         if (S.guide_ms) { n = cavity_digits(o, UINT64_C(1) << S.law.dial[0]); n += cavity_words(o + n, " cells  \xC2\xB7  \xC2\xB1" "1/"); n += cavity_digits(o + n, UINT64_C(1) << S.law.dial[1]); n += cavity_words(o + n, " bit"); }
         else n = law_line(o, S.reading, shown);
         S.text_n[N_GUIDE] = (uint32_t)n;
-        o = S.text[N_HAND]; n = cavity_words(o, "rotate("); n += cavity_fixed(o + n, (uint32_t)S.reading[3] * 360u, 1); n += cavity_words(o + n, "deg)"); S.text_n[N_HAND] = (uint32_t)n;
+    }
+    {
+        char *o = S.text[N_HAND]; int32_t n = cavity_words(o, "rotate("); n += cavity_fixed(o + n, (uint32_t)S.reading[3] * 360u, 1); n += cavity_words(o + n, "deg)"); S.text_n[N_HAND] = (uint32_t)n;
         o = S.text[N_WAY]; S.text_n[N_WAY] = (uint32_t)cavity_words(o, S.held ? "held" : S.dir < 0 ? "back" : "on");
         o = S.text[N_FILL]; S.text_n[N_FILL] = (uint32_t)cavity_fixed(o, (uint32_t)law_fill(shown), 3);
     }

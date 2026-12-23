@@ -101,6 +101,7 @@ extern const uint32_t law_origin;                       /* the first digit of ev
 extern const int32_t  law_pace;                         /* dates a second */
 extern const int64_t  law_turns[2];                     /* the clock turns by itself at these dates; equal words never turn */
 extern const uint64_t law_seed[2];
+extern const int64_t  law_life;                         /* dates a thing moves in the world before it rests */
 uint64_t law_bytes(void);
 void     law_arrive(void *world, const uint64_t seed[2]);
 void     law_run(void *world, int32_t dates);           /* signed: the law or its inverse */
@@ -108,7 +109,7 @@ int64_t  law_date(const void *world);
 uint32_t law_live(const void *world);
 void     law_digest(const void *world, uint64_t out[2]);
 uint32_t law_audit(const void *world);                  /* faults found */
-void     law_labels(const void *world, uint32_t labels_log2, int64_t before, uint32_t *counts);   /* of what came into the world before a date */
+void     law_labels(const void *world, uint32_t labels_log2, int64_t after, int64_t before, uint32_t *counts);   /* of what came into the world between two dates */
 int32_t  law_read(const void *world, const CavityOrder *o, int32_t out[CAVITY_READINGS - 4]);   /* its own further readings */
 uint64_t law_sight_bytes(void);
 uint32_t law_see(const void *world, void *sight);        /* all the light needs of this date; returns the bytes written */

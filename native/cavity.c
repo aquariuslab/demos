@@ -86,7 +86,7 @@ CV_API int32_t cavity_law(uint32_t into) {
         static uint32_t counts[4096];
         CavityReading r;
         const uint32_t labels = C.order.dial[0] > 12u ? 12u : C.order.dial[0];
-        law_labels(C.world, labels, INT64_MAX, counts);
+        law_labels(C.world, labels, -INT64_MAX, INT64_MAX, counts);
         dial_look(counts, labels, a->live, C.order.dial[1], (uint64_t)a->date ^ C.order.seed[0], &r);
         a->reading[0] = (int32_t)(r.read * 65536. + 0.5); a->reading[1] = (int32_t)(r.exact * 65536. + 0.5);
         a->reading[2] = (int32_t)r.price; a->reading[3] = (int32_t)((double)r.bin * 65536. / (double)r.bins);

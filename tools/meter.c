@@ -194,15 +194,17 @@ int main(int argc, char **argv) {
     } else if (!strcmp(m, "entropy")) {
         const int32_t A = atoi(argv[2]), Z = atoi(argv[3]), S = atoi(argv[4]);
         void *w = world_new(law_seed); static uint32_t counts[4096];
-        double *e = calloc((size_t)(Z / 8 + 2), sizeof *e), least = 99, sum = 0; int32_t n = 0, at = 0, k = 0, falls = 0;
+        double *e = calloc((size_t)(Z / 8 + 2), sizeof *e), least = 99, sum = 0, whole = 0, arrived = 0; int32_t n = 0, at = 0, k = 0, falls = 0;
         law_run(w, A);
         for (int32_t d = A; d <= Z; d += 8) {
             CavityReading r; uint32_t all = 0;
-            law_labels(w, 12, INT64_MAX, counts); dial_look(counts, 12, law_live(w), 5, (uint64_t)d, &r); e[n++] = r.exact;
-            if (n > S / 8) { law_labels(w, 12, d - S, counts); for (int i = 0; i < 4096; i++) all += counts[i]; dial_look(counts, 12, all, 5, (uint64_t)d, &r); const double up = r.exact - e[n - 1 - S / 8]; sum += up; k++; falls += up < 0; if (up < least) { least = up; at = d - S; } }
+            law_labels(w, 12, -INT64_MAX, INT64_MAX, counts); dial_look(counts, 12, law_live(w), 5, (uint64_t)d, &r); whole = r.exact; if (!n) arrived = whole;
+            law_labels(w, 12, d + S - law_life, INT64_MAX, counts); for (int i = 0; i < 4096; i++) all += counts[i];
+            dial_look(counts, 12, all, 5, (uint64_t)d, &r); e[n++] = r.exact; all = 0;             /* those that will still move S dates from now */
+            if (n > S / 8) { law_labels(w, 12, d - law_life, d - S, counts); for (int i = 0; i < 4096; i++) all += counts[i]; dial_look(counts, 12, all, 5, (uint64_t)d, &r); const double up = r.exact - e[n - 1 - S / 8]; sum += up; k++; falls += up < 0; if (up < least) { least = up; at = d - S; } }
             law_run(w, 8);
         }
-        printf("entropy %.4f at date %d, %.4f at date %d. the same parcels %d dates later: %.4f of a bit more on average, %.4f at least, from date %d; lower at %d of %d dates\n", e[0], A, e[n - 1], Z, S, sum / k, least, at, falls, k);
+        printf("entropy %.4f at date %d, %.4f at date %d. the same parcels %d dates later: %.4f of a bit more on average, %.4f at least, from date %d; lower at %d of %d dates\n", arrived, A, whole, Z, S, sum / k, least, at, falls, k);
         say("what stands in the chamber spreads", least >= -1. / 32.);
     } else if (!strcmp(m, "dial")) {
         const uint32_t n = (uint32_t)atoi(argv[2]);
@@ -227,7 +229,7 @@ int main(int argc, char **argv) {
     } else if (!strcmp(m, "time")) {
         const int32_t n = atoi(argv[2]);
         void *w = world_new(law_seed); static uint32_t counts[4096];
-        for (int32_t d = 0; d < n; d += n / 8) { law_run(w, n / 8 - 8); const double t0 = now(); for (int i = 0; i < 8; i++) law_run(w, 1); const double t1 = now(); law_labels(w, 12, INT64_MAX, counts); CavityReading r; dial_look(counts, 12, law_live(w), 5, (uint64_t)law_date(w), &r); const double t2 = now(); printf("date %lld live %u: %.3f ms a date, dial %.3f ms, entropy %.4f read %.4f price %u\n", (long long)law_date(w), law_live(w), (t1 - t0) / 8., t2 - t1, r.exact, r.read, r.price); }
+        for (int32_t d = 0; d < n; d += n / 8) { law_run(w, n / 8 - 8); const double t0 = now(); for (int i = 0; i < 8; i++) law_run(w, 1); const double t1 = now(); law_labels(w, 12, -INT64_MAX, INT64_MAX, counts); CavityReading r; dial_look(counts, 12, law_live(w), 5, (uint64_t)law_date(w), &r); const double t2 = now(); printf("date %lld live %u: %.3f ms a date, dial %.3f ms, entropy %.4f read %.4f price %u\n", (long long)law_date(w), law_live(w), (t1 - t0) / 8., t2 - t1, r.exact, r.read, r.price); }
     }
     if (fails) printf("%d FAILED\n", fails);
     return fails != 0;

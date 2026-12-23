@@ -36,10 +36,10 @@ typedef struct {
     CavityLens lens; int32_t seen;                         /* the lens of the still room, and whether it stands */
     int32_t still, salt;
     Plane   lv[LEVELS], mir;
-    f4     *room, *coded; int32_t rw, rh; uint8_t *room_need;     /* the still room, a node for four by four observers */
+    f4     *room, *coded, *warm, *shown; int32_t rw, rh, lit_box[4]; uint8_t *room_need;     /* the still room, a node for four by four observers; and with the coal's light on the lens */
+    float   drawn;                                         /* how hard it was drawn on when its coal was last looked at */
     f4     *body; int32_t *row, *was_lo, *was_hi; int32_t body_box[4];   /* what is solid, own rows */
     float   beam[SHZ][SHY][SHX];
-    float   key[(SHZ + 2) * (SHY + 2) * (SHX + 2)], low[(SHZ + 2) * (SHY + 2) * (SHX + 2)];
     f4      lamp[(SHZ + 2) * (SHY + 2) * (SHX + 2)];
     uint32_t line[8192];
     f4      acc[8192 + 16], px_row[8192 + 8], room_row[2048 + 8];
@@ -116,7 +116,7 @@ static uint64_t lay_out(Light *L, uint8_t *at) {
     TAKE(m->slot, (uint64_t)m->h * 4u); TAKE(m->lo, (uint64_t)m->h * 4u); TAKE(m->hi, (uint64_t)m->h * 4u); TAKE(m->c, (uint64_t)m->h * (uint64_t)m->stride * 16u);
     if (real) { for (int32_t r = 0; r < m->h; r++) { m->slot[r] = r; m->lo[r] = m->w; m->hi[r] = 0; } __builtin_memset(m->c, 0, (size_t)m->h * (size_t)m->stride * 16u); }
     L->rw = (L->w >> 2) + 3; L->rh = (L->h >> 2) + 3;
-    TAKE(L->room, (uint64_t)L->rw * (uint64_t)L->rh * 16u); TAKE(L->coded, (uint64_t)L->rw * (uint64_t)L->rh * 16u); TAKE(L->room_need, (uint64_t)L->rh);
+    TAKE(L->room, (uint64_t)L->rw * (uint64_t)L->rh * 16u); TAKE(L->coded, (uint64_t)L->rw * (uint64_t)L->rh * 16u); TAKE(L->warm, (uint64_t)L->rw * (uint64_t)L->rh * 16u); TAKE(L->shown, (uint64_t)L->rw * (uint64_t)L->rh * 16u); TAKE(L->room_need, (uint64_t)L->rh);
     L->own = 0;
     for (int32_t y = 0; y < L->h; y++) L->own += (y / L->stripe) % L->lanes == L->lane;
     TAKE(L->body, (uint64_t)L->own * (uint64_t)L->w * 16u);
@@ -477,34 +477,39 @@ static void fall_of(float *shade, const uint16_t (*thick)[SHY][SHX], const float
         }
     }
 }
+void smoke_shade(const uint16_t (*thick)[SHY][SHX], SmokeSight *o) {
+    static float key[(SHZ + 2) * (SHY + 2) * (SHX + 2)], warm[(SHZ + 2) * (SHY + 2) * (SHX + 2)];
+    const float low[3] = { LOW[0], LOW[1], 0.62f };                                          /* its shade is thrown as if from a little higher */
+    fall_of(key, thick, KEY, 1.f);
+    fall_of(warm, thick, low, 0.7f);
+    for (int k = 0; k < SHZ; k++) for (int j = 0; j < SHY; j++) for (int i = 0; i < SHX; i++) { const int32_t a = SH(i, j, k); o->shade[k][j][i][0] = (uint8_t)(key[a] * 255.f + 0.5f); o->shade[k][j][i][1] = (uint8_t)(warm[a] * 255.f + 0.5f); }
+}
 static void lamps(Light *L, const SmokeSight *s) {
     const CavityLens *l = &L->lens;
-    fall_of(L->key, s->thick, KEY, 1.f);
-    const float low[3] = { LOW[0], LOW[1], 0.62f };                                          /* its shade is thrown as if from a little higher */
-    fall_of(L->low, s->thick, low, 0.7f);
     /* smoke turns most of the light on: it is brightest against the lamp */
     const float ck = 0.5f - 0.5f * dot(KEY, l->ahead) * -1.f, cl = 0.5f - 0.5f * dot(LOW, l->ahead) * -1.f;
     const float pk = 0.34f + 1.30f * ck * ck * ck, pl = 0.30f + 1.20f * cl * cl * cl;
     const f4 key = rgb_(KEY_RGB, 1.95f * pk) * (f4){ 0.93f, 0.98f, 1.05f, 0.f }, warm = rgb_(LOW_RGB, 0.36f * pl), amb = { 0.030f, 0.041f, 0.062f, 0.f }, one = { 0.f, 0.f, 0.f, 1.f };
     for (int k = -1; k <= SHZ; k++) for (int j = -1; j <= SHY; j++) for (int i = -1; i <= SHX; i++) {
-        const int32_t a = SH(i, j, k), c = SH(i < 0 ? 0 : i > SHX - 1 ? SHX - 1 : i, j < 0 ? 0 : j > SHY - 1 ? SHY - 1 : j, k < 0 ? 0 : k > SHZ - 1 ? SHZ - 1 : k);
-        const float b = L->beam[k < 0 ? 0 : k > SHZ - 1 ? SHZ - 1 : k][j < 0 ? 0 : j > SHY - 1 ? SHY - 1 : j][i < 0 ? 0 : i > SHX - 1 ? SHX - 1 : i];
+        const int32_t x = i < 0 ? 0 : i > SHX - 1 ? SHX - 1 : i, y = j < 0 ? 0 : j > SHY - 1 ? SHY - 1 : j, c = k < 0 ? 0 : k > SHZ - 1 ? SHZ - 1 : k;
+        const float b = L->beam[c][y][x], on = (float)s->shade[c][y][x][0] * (1.f / 255.f), side = (float)s->shade[c][y][x][1] * (1.f / 255.f);
         const float z = ((float)k + 0.5f) / SHX, low_z = 1.f / (1.f + 0.9f * z * z);
-        L->lamp[a] = key * f4_set(L->key[c] * (0.045f + b)) + warm * f4_set(L->low[c] * low_z) + amb * f4_set(0.5f + 0.5f * L->key[c]) + one;
+        L->lamp[SH(i, j, k)] = key * f4_set(on * (0.045f + b)) + warm * f4_set(side * low_z) + amb * f4_set(0.5f + 0.5f * on) + one;
     }
 }
 
 /* where each parcel is on the glass and what light it turns to it */
-static void parcels(Light *L, const SmokeSight *a, const SmokeSight *b, float between, int32_t n) {
+static void parcels(Light *L, const SmokeSight *a, const SmokeSight *b, float between, int32_t from, int32_t n) {
     const CavityLens *l = &L->lens;
     const f4 M0 = { l->right[0], -l->up[0], l->ahead[0], 0.f }, M1 = { l->right[1], -l->up[1], l->ahead[1], 0.f }, M2 = { l->right[2], -l->up[2], l->ahead[2], 0.f };
     const f4 at = { l->at[0], l->at[1], l->at[2], 0.f }, bw = f4_set(between);
     const float *e = b->tip, fire = 0.9f + b->fire * 1.5f;
-    for (int32_t i = 0; i < n; i++) {
-        const f4 A = f4_load(a->parcel[i]), B = f4_load(b->parcel[i]);
+    static const float NONE[4] = { 0.f, 0.f, 0.f, -1.f };
+    for (int32_t i = from; i < n; i++) {
+        const f4 A = f4_load(i >= a->from && i < a->n ? a->parcel[i - a->from] : NONE), B = f4_load(i >= b->from && i < b->n ? b->parcel[i - b->from] : NONE);
         const f4 p = B[3] < 0.f ? A : A[3] < 0.f ? B : A + (B - A) * bw;
         const float w = B[3] < 0.f ? A[3] : B[3];
-        if (w < 0.f || (i >= b->n && i >= a->n)) { L->age[i] = -1.f; L->iz[i] = 0.f; continue; }
+        if (w < 0.f) { L->age[i] = -1.f; L->iz[i] = 0.f; continue; }
         const float whole = (float)(int32_t)w;
         L->age[i] = whole; L->gap[i] = (w - whole) * 8.f;
         float lump = 1.f;
@@ -530,7 +535,8 @@ static void parcels(Light *L, const SmokeSight *a, const SmokeSight *b, float be
         const float wx = fmin_(p[0], 1.f - p[0]), wy = fmin_(p[1], 1.f - p[1]), side = breath && whole < (float)(SMOKE_BREATH + 90) ? 1.f : smooth(-0.02f, 0.20f, fmin_(wx, wy)), old = (whole - (breath ? (float)SMOKE_BREATH : 0.f)) * (1.f / 1300.f);
         /* hot vapour is not yet smoke */
         const float hot = breath ? 1.f : smooth(1.f, 5.f, e2);
-        const float keep = hot * side * smooth(2.02f, 1.70f, p[2]) / (1.f + old * old) * smooth(-0.05f, 0.10f, p[2]);
+        const float time = whole - (breath ? (float)(SMOKE_BREATH + SMOKE_WAY) : 0.f), gone = clamp01(((float)SMOKE_LIFE - time) * (1.f / 620.f));   /* it is gone from sight before it comes to rest */
+        const float keep = gone * gone * (3.f - 2.f * gone) * hot * side * smooth(2.02f, 1.70f, p[2]) / (1.f + old * old) * smooth(-0.05f, 0.10f, p[2]);
         L->lit[i] = (f4){ 1.f, v4[0], v4[1], v4[2] } * f4_set(keep * lump);
     }
 }
@@ -613,7 +619,7 @@ FN int reads(const Plane *p, float a, float b) {                                
  * neighbours and the four i, i + 13, i + 21, i + 34 bound one cell of it. the cells tile the skin and keep tiling it
  * wherever the wind takes it, so the smoke is drawn as what it is, a sheet of constant mass: thin where it is stretched,
  * bright where it folds. a cell drawn out past a few cells of the chamber is no longer a sheet to the eye and is haze. */
-static void smoke(Light *L, int32_t n, const float focus, const Stick *k, float sharp) {
+static void smoke(Light *L, int32_t from, int32_t n, const float focus, const Stick *k, float sharp) {
     const CavityLens *l = &L->lens;
     const float mass = MASS * l->F * l->F / 65536.f, cell = l->F * (1.f / 64.f), sheet2 = SHEET / 64.f, least = fmax_(sharp, 1.f);
     float top[3]; for (int c = 0; c < 3; c++) top[c] = k->at[c] + k->s->axis[c] * (k->burn + fmax_(k->ash - 0.45f * k->r, 0.f));
@@ -623,7 +629,7 @@ static void smoke(Light *L, int32_t n, const float focus, const Stick *k, float 
 #define ON(X, Y) (((X) - A.x) * sx * sl + ((Y) - A.y) * sy * sl)
 #define OFF(X, Y) (((X) - A.x) * sy - ((Y) - A.y) * sx)
 #define HIDDEN(X, Y) (ON(X, Y) > 0.f && ON(X, Y) < 1.f && OFF(X, Y) * OFF(X, Y) * sl < (ra + (rb - ra) * ON(X, Y)) * (ra + (rb - ra) * ON(X, Y)))
-    for (int32_t i = 0; i < n; i++) {
+    for (int32_t i = from; i < n; i++) {
         if (L->age[i] < 0.f || L->iz[i] <= 0.f) continue;
         const int breath = L->age[i] >= (float)SMOKE_BREATH;
         const float age = breath ? L->age[i] - (float)SMOKE_BREATH : L->age[i], iz = L->iz[i];
@@ -681,10 +687,10 @@ static void smoke(Light *L, int32_t n, const float focus, const Stick *k, float 
     }
 }
 /* the smoke in the black gloss: a third of the parcels, three times each, on one coarse lattice */
-static void smoke_below(Light *L, int32_t n) {
+static void smoke_below(Light *L, int32_t from, int32_t n) {
     const CavityLens *l = &L->lens;
     const float mass = 3.f * MASS * l->F * l->F / 65536.f, at = l->cy + l->F * 0.02f;
-    for (int32_t i = 0; i < n; i += 3) {
+    for (int32_t i = from + 2 - (from + 2) % 3; i < n; i += 3) {
         if (L->age[i] < 0.f) continue;
         const float p[3] = { L->qx[i], L->qy[i], -L->qz[i] };
         const Spot q = spot(l, p);
@@ -753,6 +759,29 @@ static uint32_t settle(const Light *L, int32_t y, int32_t a, int32_t b) {
     return moved;
 }
 
+/* the coal's own light in the lens. it is smooth, so the room's nodes carry it: those it left are the room again, those it
+ * reaches are lit. */
+static void glow(Light *L, const Spot *coal, float R, float reach, float bare, float fire, int fresh) {
+    const int32_t rw = L->rw, box[4] = { (int32_t)fmax_((coal->x - reach) * 0.25f, 0.f), (int32_t)fmax_((coal->y - reach) * 0.25f, 0.f), (int32_t)fmin_((coal->x + reach) * 0.25f + 3.f, (float)rw), (int32_t)fmin_((coal->y + reach) * 0.25f + 3.f, (float)L->rh) };
+    const float g0 = 1.f / fmax_(R * R * 0.55f, 0.5f), far2 = 1.f / (reach * reach);
+    for (int32_t j = 0; j < L->rh; j++) {
+        if (!L->room_need[j]) continue;
+        const int64_t at = (int64_t)j * rw;
+        const int32_t a = fresh ? 0 : L->lit_box[0], b = fresh ? rw : L->lit_box[2];
+        if ((fresh || (j >= L->lit_box[1] && j < L->lit_box[3])) && a < b) { __builtin_memcpy(L->warm + at + a, L->room + at + a, (size_t)(b - a) * 16u); __builtin_memcpy(L->shown + at + a, L->coded + at + a, (size_t)(b - a) * 16u); }
+        if (j < box[1] || j >= box[3]) continue;
+        const float dy = (float)(4 * j) - 1.5f - coal->y;
+        for (int32_t i = box[0]; i < box[2]; i++) {
+            const float dx = (float)(4 * i) - 1.5f - coal->x, d2 = dx * dx + dy * dy, edge = 1.f - d2 * far2;
+            if (edge <= 0.f) continue;
+            const float q = 1.f / (1.f + d2 * g0), g = (q * q * 0.17f * bare + 0.012f / (1.f + d2 * g0 * 0.05f)) * edge * edge * fire;
+            const f4 v = L->room[at + i] + (f4){ FIRE[0] * g, FIRE[1] * g, FIRE[2] * 1.2f * g, 0.f };
+            L->warm[at + i] = v; L->shown[at + i] = code_of(v);
+        }
+    }
+    for (int e = 0; e < 4; e++) L->lit_box[e] = box[e];
+}
+
 FN int same_lens(const CavityLens *a, const CavityLens *b) {
     const float *p = &a->F, *q = &b->F;
     for (size_t i = 0; i < sizeof(CavityLens) / 4u; i++) if (p[i] != q[i]) return 0;
@@ -783,16 +812,17 @@ uint32_t smoke_light_frame(void *mem, const SmokeSight *a, const SmokeSight *b, 
     if (fresh) {
         for (int32_t y = was[1]; y < was[3]; y++) if (L->row[y] >= 0) __builtin_memset(L->body + (int64_t)L->row[y] * L->w + was[0], 0, (size_t)(was[2] - was[0]) * 16u);
         body(L, &k, 0);
-    } else if ((b->date & 3) == 0 || b->fire > 1.02f || L->salt != b->salt) body(L, &k, 1);
+        L->drawn = b->fire;
+    } else if ((b->date & 3) == 0 || (b->fire - L->drawn) * (b->fire - L->drawn) > 0.0025f * L->drawn * L->drawn || L->salt != b->salt) { body(L, &k, 1); L->drawn = b->fire; }
     L->salt = b->salt;
     TIME(1);
     for (int v = 0; v < LEVELS; v++) wipe(&L->lv[v]);
     wipe(&L->mir);
-    const int32_t n = a->n > b->n ? a->n : b->n;
+    const int32_t from = a->from < b->from ? a->from : b->from, n = a->n > b->n ? a->n : b->n;
     const Spot coal = spot(l, b->tip);
     const float focus = 1.f / l->dist + (coal.iz - 1.f / l->dist) * b->pull;                  /* a pull draws the focus to the coal */
     TIME(2);
-    if (n > 0) { lamps(L, b); TIME(3); parcels(L, a, b, between, n); TIME(4); smoke(L, n, focus, &k, (float)L->w * (1.f / 1600.f)); if (l->ahead[2] < 0.2f) smoke_below(L, n); TIME(5); }
+    if (n > from) { lamps(L, b); TIME(3); parcels(L, a, b, between, from, n); TIME(4); smoke(L, from, n, focus, &k, (float)L->w * (1.f / 1600.f)); if (l->ahead[2] < 0.2f) smoke_below(L, from, n); TIME(5); }
     gather(L);
     TIME(6);
     static int32_t head[260], link_[8 * SMOKE_FLAKES][2];
@@ -805,10 +835,12 @@ uint32_t smoke_light_frame(void *mem, const SmokeSight *a, const SmokeSight *b, 
     }
 #define EACH(i) for (int32_t q_ = head[y >> 5], i; q_ >= 0 && ((i = link_[q_][0]), 1); q_ = link_[q_][1])
 
-    const float R = k.r * l->F * coal.iz, g0 = 1.f / fmax_(R * R * 0.55f, 0.5f), reach = R * (9.f + 5.f * b->fire);
+    const float R = k.r * l->F * coal.iz, reach = R * (9.f + 5.f * b->fire);
     const f4 one = f4_set(1.f), zero = f4_set(0.f), kd = f4_set(-1.4426950f), tiny = f4_set(1e-4f);
     const Plane *p0 = &L->lv[0], *mi = &L->mir;
-    const float bare = clamp01(0.75f - 0.9f * dot(b->axis, l->ahead));                           /* how much of the coal faces the lens */
+    const int32_t lw[4] = { L->lit_box[0], L->lit_box[1], L->lit_box[2], L->lit_box[3] };
+    glow(L, &coal, R, reach, clamp01(0.75f - 0.9f * dot(b->axis, l->ahead)), b->fire, fresh);     /* as much of it as faces the lens */
+    int32_t lb[4]; for (int e = 0; e < 4; e++) lb[e] = e < 2 ? (lw[e] < L->lit_box[e] ? lw[e] : L->lit_box[e]) : (lw[e] > L->lit_box[e] ? lw[e] : L->lit_box[e]);
     uint32_t moved = 0;
     for (int32_t y = 0; y < L->h; y++) {
         const int32_t r = L->row[y];
@@ -829,8 +861,6 @@ uint32_t smoke_light_frame(void *mem, const SmokeSight *a, const SmokeSight *b, 
         if (sa < 0) sa = 0;
         if (sb > L->w) sb = L->w;
         if (y >= L->body_box[1] && y < L->body_box[3]) { if (L->body_box[0] < sa) sa = L->body_box[0]; if (L->body_box[2] > sb) sb = L->body_box[2]; }
-        const float gy = (v - coal.y) * (v - coal.y);
-        if (gy < reach * reach) { const int32_t x0 = (int32_t)fmax_(coal.x - reach, 0.f), x1 = (int32_t)fmin_(coal.x + reach, (float)L->w); if (x0 < x1) { if (x0 < sa) sa = x0; if (x1 > sb) sb = x1; } }
         /* the mirrored smoke, on its own lattice */
         const int32_t mr = (y >> MIRROR) + RIM;
         const int mirrored = mr < mi->h && mi->lo[mr] < mi->hi[mr];
@@ -843,6 +873,7 @@ uint32_t smoke_light_frame(void *mem, const SmokeSight *a, const SmokeSight *b, 
         if (L->was_lo[y] < sa) sa = L->was_lo[y];
         if (L->was_hi[y] > sb) sb = L->was_hi[y];
         L->was_lo[y] = ta; L->was_hi[y] = tb;
+        if (y >= 4 * lb[1] - 4 && y < 4 * lb[3]) { const int32_t x0 = 4 * lb[0] - 4 < 0 ? 0 : 4 * lb[0] - 4, x1 = 4 * lb[2] > L->w ? L->w : 4 * lb[2]; if (x0 < x1) { if (x0 < sa) sa = x0; if (x1 > sb) sb = x1; } }
         if (fresh) { sa = 0; sb = L->w; }
         sa &= ~3; sb = (sb + 3) & ~3;
         if (sa >= sb) continue;
@@ -852,7 +883,7 @@ uint32_t smoke_light_frame(void *mem, const SmokeSight *a, const SmokeSight *b, 
         const float grain_y = (float)y * 0.00583715f;
         if (ia > sa || ib < sb) {
             const int32_t j = (y + 2) >> 2; const float t = ((float)((y + 2) & 3) + 0.5f) * 0.25f;
-            const f4 *p = L->coded + (int64_t)j * L->rw, *q = p + L->rw;
+            const f4 *p = L->shown + (int64_t)j * L->rw, *q = p + L->rw;
             for (int side = 0; side < 2; side++) {
                 const int32_t x0 = side ? ib : sa, x1 = side ? sb : ia;
                 if (x0 >= x1) continue;
@@ -878,7 +909,7 @@ uint32_t smoke_light_frame(void *mem, const SmokeSight *a, const SmokeSight *b, 
         f4 *row = L->px_row;
         {
             const int32_t j = (y + 2) >> 2; const float t = ((float)((y + 2) & 3) + 0.5f) * 0.25f;
-            const f4 *p = L->room + (int64_t)j * L->rw, *q = p + L->rw;
+            const f4 *p = L->warm + (int64_t)j * L->rw, *q = p + L->rw;
             f4 *w = L->room_row;
             for (int32_t i = sa >> 2; i <= (sb >> 2) + 1 && i < L->rw; i++) w[i] = p[i] + (q[i] - p[i]) * f4_set(t);
             for (int32_t x = sa; x < sb; x += 4) {
@@ -918,11 +949,6 @@ uint32_t smoke_light_frame(void *mem, const SmokeSight *a, const SmokeSight *b, 
                 c[0] = c[0] * T + __builtin_shufflevector(s0, s1, 2, 3, 6, 7) * in; c[1] = c[1] * T + __builtin_shufflevector(s2, s3, 0, 1, 4, 5) * in; c[2] = c[2] * T + __builtin_shufflevector(s2, s3, 2, 3, 6, 7) * in;
             }
             const f4 xs = { (float)x, (float)(x + 1), (float)(x + 2), (float)(x + 3) };
-            if (gy < reach * reach) {                                                            /* the coal's own glow in the lens */
-                const f4 dx = xs + f4_set(0.5f - coal.x), d2 = dx * dx + f4_set(gy), edge = f4_max(one - d2 * f4_set(1.f / (reach * reach)), zero);
-                const f4 q1 = one / (one + d2 * f4_set(g0)), glow = (q1 * q1 * f4_set(0.17f * bare) + one / (one + d2 * f4_set(g0 * 0.05f)) * f4_set(0.012f)) * edge * edge * f4_set(b->fire);
-                c[0] += glow * f4_set(FIRE[0]); c[1] += glow * f4_set(FIRE[1]); c[2] += glow * f4_set(FIRE[2] * 1.2f);
-            }
             /* a still grain below one step carries what falls between */
             f4 g = xs * f4_set(0.06711056f) + f4_set(grain_y); g = g - f4_from(i4_from(g)); g = g * f4_set(52.9829189f); g = g - f4_from(i4_from(g));
             i4 word = i4_set(0);

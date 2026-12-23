@@ -10,6 +10,7 @@
 const uint32_t law_origin = 6;
 const int32_t  law_pace = 60;
 const int64_t  law_turns[2] = { -120, SMOKE_BURN + 900 };
+const int64_t  law_life = SMOKE_LIFE;
 const uint64_t law_seed[2] = { UINT64_C(0x51A701239E3779B9), 1 };
 /* it arrives looking down by six degrees, from a little over three widths away, with the table at the foot of the glass */
 const CavityHome law_home = { { 0.5f, 0.5f, 0.84f }, 3.3f, 1.66f, 1.02f, -0.03f, 0.03f, 0, 1150, { -300, 15200 }, { -60000, 180000 }, 46000 };
@@ -21,6 +22,7 @@ enum { TAKE = 1, CARRY = 2, LEAVE = 3, DIP = 8, STIR = 9, LIFT = 10, PULL = 16, 
 uint64_t law_bytes(void) { return ((sizeof(SmokeWorld) + 63u) & ~(size_t)63u) + smoke_scratch_bytes(); }
 void     law_arrive(void *w, const uint64_t seed[2]) { smoke_arrive((SmokeWorld *)w, SCRATCH(w), seed); }
 void     law_run(void *w, int32_t dates) { smoke_run((SmokeWorld *)w, SCRATCH(w), dates); }
+static const SmokeWorld *closed(const void *w) { smoke_close((SmokeWorld *)(uintptr_t)w, SCRATCH(w)); return (const SmokeWorld *)w; }    /* whoever asks for its bytes is given them */
 int64_t  law_date(const void *w) { return ((const SmokeWorld *)w)->date; }
 uint32_t law_live(const void *w) { return (uint32_t)smoke_live(SCRATCH(w)); }
 uint64_t law_light_bytes(int32_t w, int32_t h, int32_t lane, int32_t lanes) { return smoke_light_bytes(w, h, lane, lanes, CAVITY_STRIPE); }
@@ -41,11 +43,11 @@ static float fire_of(const SmokePlan *p, int64_t t, int64_t last) {
     float f = 0.f;
     for (int32_t k = p->pulls - 1; k >= 0; k--) {
         const SmokePull *u = &p->pull[k];
-        const int64_t from = u->t0 + SMOKE_PIVOT - 3;
+        const int64_t from = u->t0 + u->in - 3;
         if (t <= from) continue;
-        const float full = 1.f - half2(-(float)((t < u->t1 ? t : u->t1) - from) / 7.f);
-        f = full * (t > u->t1 ? half2(-(float)(t - u->t1) / 8.f) : 1.f);
-        break;
+        const float full = 1.f - half2(-(float)((t < u->t1 ? t : u->t1) - from) / 7.f), now = full * (t > u->t1 ? half2(-(float)(t - u->t1) / 14.f) : 1.f);
+        if (now > f) f = now;
+        if (t - from > 200) break;
     }
     const float alive = t < 0 ? 0.f : t <= last ? 1.f : t < last + 240 ? 1.f - (float)(t - last) / 240.f : 0.f;
     const float breath = 0.95f + (float)smoke_sin((int32_t)(t * 311)) * (0.030f / 16384.f) + (float)smoke_sin((int32_t)(t * 903)) * (0.020f / 16384.f);
@@ -65,7 +67,7 @@ uint32_t law_see(const void *world, void *sight) {
     }
     SmokePose o;
     smoke_pose(p, t, &o);
-    s->date = t; s->n = smoke_burnt(p, t); s->flakes = smoke_flakes(p, t, s->flake, SMOKE_FLAKES);
+    s->date = t; s->n = smoke_burnt(p, t); s->from = smoke_first(p, t); s->flakes = smoke_flakes(p, t, s->flake, SMOKE_FLAKES);
     uint32_t still = 2166136261u;
     for (int c = 0; c < 3; c++) {
         s->foot[c] = (float)o.foot[c] * UNIT; s->tip[c] = (float)o.tip[c] * UNIT; s->axis[c] = (float)o.axis[c] * (1.f / 16384.f); s->bend[c] = 0.f;
@@ -92,25 +94,27 @@ uint32_t law_see(const void *world, void *sight) {
     s->pull = 0.f; s->lungs = 0.f;
     const int32_t k = smoke_pulling(p, t);
     if (k >= 0) {
-        const SmokePull *u = &p->pull[k];
-        const float q = t <= u->t1 ? (float)(t - u->t0) / (float)SMOKE_PIVOT : 1.f - (float)(t - u->t1) / (float)SMOKE_RETURN, e = q < 0.f ? 0.f : q > 1.f ? 1.f : q;
-        s->pull = e * e * (3.f - 2.f * e);
+        const float q = (float)(smoke_near(p, k, t) - SMOKE_HOLD) * (1.f / (float)(32768 - SMOKE_HOLD));
+        s->pull = q < 0.f ? 0.f : q;                                                            /* the lens looks at the coal while it is at the lips, and past it when the breath goes */
     }
     enum { NX = SMOKE_NX + 4, NP = (SMOKE_NX + 4) * (SMOKE_NY + 4) };
+    static uint16_t thick[SMOKE_NZ / 2][SMOKE_NY / 2][SMOKE_NX / 2];
     const int32_t live = smoke_live(SCRATCH(w));
     for (int c = 0; c < SMOKE_NZ / 2; c++) for (int j = 0; j < SMOKE_NY / 2; j++) for (int i = 0; i < SMOKE_NX / 2; i++) {
         const int32_t *q = n + (2 * c + 2) * NP + (2 * j + 2) * NX + 2 * i + 2;
         const int32_t m = live > 0 ? (q[0] + q[1] + q[NX] + q[NX + 1] + q[NP] + q[NP + 1] + q[NP + NX] + q[NP + NX + 1]) >> 6 : 0;
-        s->thick[c][j][i] = (uint16_t)(m > 65535 ? 65535 : m);
+        thick[c][j][i] = (uint16_t)(m > 65535 ? 65535 : m);
     }
     /* the vapour over the coal is not yet smoke, and throws no shade */
     for (int c = (int)(s->tip[2] * 32.f) - 7; c < (int)(s->tip[2] * 32.f) + 8; c++) for (int j = 0; j < SMOKE_NY / 2 && c >= 0 && c < SMOKE_NZ / 2; j++) for (int i = 0; i < SMOKE_NX / 2; i++) {
         const float x = ((float)i + 0.5f) / 32.f - s->tip[0], y = ((float)j + 0.5f) / 32.f - s->tip[1], z = ((float)c + 0.5f) / 32.f - s->tip[2], q = (170.f * (x * x + y * y + z * z) - 0.4f) * 0.25f;
-        if (q < 1.f) s->thick[c][j][i] = q <= 0.f ? 0 : (uint16_t)((float)s->thick[c][j][i] * q * q * (3.f - 2.f * q));
+        if (q < 1.f) thick[c][j][i] = q <= 0.f ? 0 : (uint16_t)((float)thick[c][j][i] * q * q * (3.f - 2.f * q));
     }
-    for (int32_t i = 0; i < s->n; i++) {
-        float *q = s->parcel[i];
-        if (out[i] < t) {
+    smoke_shade((const uint16_t (*)[SMOKE_NY / 2][SMOKE_NX / 2])thick, s);
+    for (int32_t i = s->from; i < s->n; i++) {
+        float *q = s->parcel[i - s->from];
+        if (out[i] < t - SMOKE_LIFE) q[3] = -1.f;
+        else if (out[i] < t) {
             int32_t at[3];
             const int32_t c = smoke_place(SCRATCH(w), i, at) >> 5;
             q[0] = ((float)at[0] + 0.5f) * UNIT; q[1] = ((float)at[1] + 0.5f) * UNIT; q[2] = ((float)at[2] + 0.5f) * UNIT;
@@ -128,18 +132,18 @@ uint32_t law_see(const void *world, void *sight) {
             q[3] = f <= 0.f ? -1.f : (float)(t - out[i] + SMOKE_WAY + SMOKE_BREATH) + (2.f + smoke_lump(p, w->seed[0], i, born[i])) * (1.f / 32.f);
         } else q[3] = -1.f;
     }
-    return (uint32_t)(offsetof(SmokeSight, parcel) + (size_t)s->n * 16u);
+    return (uint32_t)(offsetof(SmokeSight, parcel) + (size_t)(s->n - s->from) * 16u);
 }
 
 void law_digest(const void *w, uint64_t out[2]) {
-    const uint64_t *q = (const uint64_t *)w;
+    const uint64_t *q = (const uint64_t *)(const void *)closed(w);
     uint64_t a = UINT64_C(0xcbf29ce484222325), b = UINT64_C(0x9E3779B97F4A7C15);
     for (size_t i = 0; i < sizeof(SmokeWorld) / 8u; i++) { a = (a ^ q[i]) * UINT64_C(0x100000001b3); a ^= a >> 29; b = (b + q[i]) * UINT64_C(0xBF58476D1CE4E5B9); b ^= b >> 32; }
     out[0] = a; out[1] = b;
 }
 /* every register: 254 sites in order, its count, and both folds */
 uint32_t law_audit(const void *world) {
-    const SmokeWorld *w = (const SmokeWorld *)world;
+    const SmokeWorld *w = closed(world);
     uint32_t bad = 0;
     for (int f = 0; f < 2; f++) for (int r = 0; r < SMOKE_REGISTERS; r++) {
         const uint64_t *q = w->film[f][r];
@@ -154,8 +158,8 @@ uint32_t law_audit(const void *world) {
     }
     return bad;
 }
-/* the chamber in 8, 64, 512 or 4,096 cells: how many parcels each holds, of those that came before a date */
-void law_labels(const void *world, uint32_t labels_log2, int64_t before, uint32_t *counts) {
+/* the chamber in 8, 64, 512 or 4,096 cells: how many parcels each holds, of those that move and came between two dates */
+void law_labels(const void *world, uint32_t labels_log2, int64_t after, int64_t before, uint32_t *counts) {
     const SmokeWorld *w = (const SmokeWorld *)world;
     const int32_t *born, *out;
     const SmokePlan *p = smoke_plan_of(w, SCRATCH(w), &born, &out);
@@ -163,7 +167,8 @@ void law_labels(const void *world, uint32_t labels_log2, int64_t before, uint32_
     for (uint32_t i = 0; i < (UINT32_C(1) << (3u * a)); i++) counts[i] = 0;
     const int32_t n = smoke_burnt(p, w->date);
     if (before > w->date) before = w->date;
-    for (int32_t i = 0; i < n; i++) if (out[i] < before) {
+    if (after < w->date - SMOKE_LIFE) after = w->date - SMOKE_LIFE;
+    for (int32_t i = smoke_first(p, w->date); i < n; i++) if (out[i] < before && out[i] >= after) {
         int32_t at[3];
         smoke_place(SCRATCH(w), i, at);
         counts[(((uint32_t)at[2] >> (17u - a)) << (2u * a)) | (((uint32_t)at[1] >> (16u - a)) << a) | ((uint32_t)at[0] >> (16u - a))]++;
@@ -272,13 +277,6 @@ int32_t law_line(char *out, const int32_t reading[CAVITY_READINGS], int64_t date
 }
 /* how full the lungs are at a date, in 1/65,536: they fill while it is drawn on and empty as the breath leaves the lips */
 int32_t law_fill(int64_t t) {
-    const SmokePlan *p = hands();
-    for (int32_t k = p->pulls - 1; k >= 0; k--) {
-        const SmokePull *u = &p->pull[k];
-        if (t <= u->t0) continue;
-        const int32_t from = u->t0 + 8, most = SMOKE_PIVOT + SMOKE_DRAW_MOST - 8, full = (int32_t)(((int64_t)((t < u->t1 ? t : u->t1) - from) * 65536) / most), out = u->start - SMOKE_WAY;
-        if (t <= out) return full < 0 ? 0 : full;
-        return t >= out + u->span ? 0 : (int32_t)((int64_t)full * (out + u->span - t) / u->span);
-    }
-    return 0;
+    const int64_t full = (int64_t)smoke_lungs(hands(), t) * 65536 / (SMOKE_DRAW_MOST * SMOKE_DRAW + SMOKE_PIVOT * SMOKE_PER_DATE);
+    return full > 65536 ? 65536 : (int32_t)full;
 }

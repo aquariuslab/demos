@@ -79,7 +79,28 @@ int32_t smoke_burnt(const SmokePlan *p, int64_t t) {
 int32_t smoke_pulling(const SmokePlan *p, int64_t t) {
     int32_t lo = 0, hi = p->pulls;
     while (lo < hi) { const int32_t m = (lo + hi) / 2; if (p->pull[m].t0 <= t) lo = m + 1; else hi = m; }
-    return lo && t < (int64_t)p->pull[lo - 1].t1 + SMOKE_RETURN ? lo - 1 : -1;
+    return lo && t < (int64_t)p->pull[lo - 1].t2 + SMOKE_RETURN ? lo - 1 : -1;
+}
+/* it goes to the lips from wherever it is, stays while it is drawn on, swings out of the way of the breath and hangs
+ * there. only when it is not wanted again does it go back to its stand. */
+int32_t smoke_near(const SmokePlan *p, int32_t k, int64_t t) {
+    const SmokePull *u = &p->pull[k];
+    const int32_t in = (int32_t)(t - u->t0), back = (int32_t)(t - u->t1), home = (int32_t)(t - u->t2);
+    if (in < u->in) return u->g0 + (int32_t)(((int64_t)(32768 - u->g0) * ease(in * 32768 / u->in)) >> 15);
+    if (back <= 0) return 32768;
+    if (home <= 0) return 32768 - (int32_t)(((int64_t)(32768 - SMOKE_HOLD) * ease(back * 32768 / SMOKE_SWING)) >> 15);
+    return SMOKE_HOLD - (int32_t)(((int64_t)SMOKE_HOLD * ease(home * 32768 / SMOKE_RETURN)) >> 15);
+}
+int32_t smoke_lungs(const SmokePlan *p, int64_t t) {
+    int32_t n = 0;
+    for (int32_t k = p->pulls - 1; k >= 0 && k >= p->pulls - 6; k--) {
+        const SmokePull *u = &p->pull[k];
+        if (t <= u->t0) continue;
+        const int32_t in = smoke_burnt(p, t < u->t1 ? t : u->t1) - u->first, from = u->start - SMOKE_WAY;
+        const int64_t out = t <= from ? 0 : t >= from + u->span ? u->count : (int64_t)u->count * (t - from) / u->span;
+        if (in > out) n += in - (int32_t)out;
+    }
+    return n;
 }
 /* a pull lifts it from its stand to the lips and turns its coal away from them. a tap shakes it. both are one lean: an
  * angle about a level line, so the ring of the paper's edge is carried by one turn and never twists. */
@@ -89,13 +110,19 @@ void smoke_pose(const SmokePlan *p, int64_t t, SmokePose *o) {
     const int32_t k = smoke_pulling(p, t);
     if (k >= 0) {
         const SmokePull *u = &p->pull[k];
-        const int32_t in = (int32_t)(t - u->t0), back = (int32_t)(t - u->t1);
-        const int32_t w = back <= 0 ? in * 32768 / SMOKE_PIVOT : 32768 - back * 32768 / SMOKE_RETURN;
-        const int32_t e = ease(w), lean = ease(w + w / 5);
-        for (int c = 0; c < 3; c++) o->foot[c] += (int32_t)(((int64_t)(u->foot[c] - o->foot[c]) * e) >> 15);
+        const int32_t e = smoke_near(p, k, t), lean = e + (int32_t)((((int64_t)e * (32768 - e)) >> 15) * 5 / 8);
+        int32_t foot[3] = { u->foot[0], u->foot[1], u->foot[2] };
+        int64_t hx = (int64_t)u->tilt * u->h[0] / Q, hy = (int64_t)u->tilt * u->h[1] / Q;
+        if (u->after >= 0 && t < (int64_t)u->t0 + u->in) {                                     /* the lens may have moved since the last one */
+            const SmokePull *v = &p->pull[u->after];
+            const int32_t s = ease((int32_t)(t - u->t0) * 32768 / u->in);
+            for (int c = 0; c < 3; c++) foot[c] = v->foot[c] + (int32_t)(((int64_t)(u->foot[c] - v->foot[c]) * s) >> 15);
+            const int64_t wx = (int64_t)v->tilt * v->h[0] / Q, wy = (int64_t)v->tilt * v->h[1] / Q;
+            hx = wx + (((hx - wx) * s) >> 15); hy = wy + (((hy - wy) * s) >> 15);
+        }
+        for (int c = 0; c < 3; c++) o->foot[c] += (int32_t)(((int64_t)(foot[c] - o->foot[c]) * e) >> 15);
         o->foot[2] += (int32_t)(((((int64_t)e * (32768 - e)) >> 13) * HOP) >> 15);
-        const int64_t a = ((int64_t)u->tilt * lean) >> 15;
-        tx = a * u->h[0] / Q; ty = a * u->h[1] / Q;
+        tx = (hx * lean) >> 15; ty = (hy * lean) >> 15;
     }
     const CavityInput *l;
     const int32_t i = inputs_last(3, t, &l);
@@ -171,32 +198,39 @@ static void ash(SmokePlan *p, uint64_t seed);
 void smoke_plan(SmokePlan *p, uint64_t seed) {
     const CavityInput *l;
     const int32_t n = inputs_of(2, &l);
-    int32_t free_ = 0;
     p->age = inputs_age(); p->pulls = 0; p->rates = 0; p->falls = 0; p->flakes = 0;
     burn_from(p, 0, SMOKE_PER_DATE, -1);
     for (int32_t i = 0; i < n && p->pulls < SMOKE_PULLS; i++) {
         if (l[i].kind != PULL || l[i].date < 0 || l[i].date > SMOKE_BURN) continue;
-        const int32_t t0 = l[i].date > free_ ? (int32_t)l[i].date : free_, k = p->pulls;
+        const int32_t k = p->pulls;
+        SmokePull *const last = k ? &p->pull[k - 1] : (SmokePull *)0;
+        const int32_t t0 = last && l[i].date <= last->t1 ? last->t1 + 1 : (int32_t)l[i].date, held = last && t0 < last->t2 + SMOKE_RETURN;
         int64_t t1 = INT64_C(1) << 40;
         for (int32_t j = i + 1; j < n; j++) { if (l[j].kind == LETGO) { t1 = l[j].date; break; } if (l[j].kind == PULL) break; }
         SmokePull *u = &p->pull[k];
-        u->t0 = t0;
-        u->t1 = t1 < t0 + SMOKE_PIVOT + SMOKE_DRAW_LEAST ? t0 + SMOKE_PIVOT + SMOKE_DRAW_LEAST : t1 > t0 + SMOKE_PIVOT + SMOKE_DRAW_MOST ? t0 + SMOKE_PIVOT + SMOKE_DRAW_MOST : (int32_t)t1;
+        const int away = held && t0 <= last->land;                                              /* its coal has not been back in the chamber */
+        u->t0 = t0; u->after = held ? k - 1 : -1; u->g0 = held ? smoke_near(p, k - 1, t0) : 0;
+        u->in = (int32_t)((int64_t)SMOKE_PIVOT * (32768 - u->g0) / 32768);
+        if (u->in < 9) u->in = 9;
+        const int32_t full = t0 + u->in;
+        u->t1 = t1 < full + SMOKE_DRAW_LEAST ? full + SMOKE_DRAW_LEAST : t1 > full + SMOKE_DRAW_MOST ? full + SMOKE_DRAW_MOST : (int32_t)t1;
+        u->span = 20 + (u->t1 - full) * 2 / 5;
+        u->start = u->t1 + 9 + SMOKE_WAY;
+        if (last && u->start < last->start + last->span + 4) u->start = last->start + last->span + 4;      /* one breath at a time */
+        u->t2 = u->t1 + SMOKE_LINGER > u->start - SMOKE_WAY + u->span + 6 ? u->t1 + SMOKE_LINGER : u->start - SMOKE_WAY + u->span + 6;
         lips(u, l[i].word);
         p->pulls++;
+        if (away) p->rates--;                                                                    /* so it did not burn there again */
         u->lift = t0;
-        while (u->lift < t0 + SMOKE_PIVOT && inside(p, u->lift + 1)) u->lift++;
+        while (!away && u->lift < full && inside(p, u->lift + 1)) u->lift++;
         u->land = u->t1 + 1;
-        while (u->land < u->t1 + SMOKE_RETURN && !inside(p, u->land)) u->land++;
-        burn_from(p, u->lift, SMOKE_PER_DATE, k);
+        while (u->land < u->t2 + SMOKE_RETURN && !inside(p, u->land)) u->land++;
+        burn_from(p, u->lift, away ? 0 : SMOKE_PER_DATE, k);
         u->first = p->rate[p->rates - 1].n;
-        burn_from(p, t0 + SMOKE_PIVOT, SMOKE_DRAW, k);
+        burn_from(p, full, SMOKE_DRAW, k);
         burn_from(p, u->t1, 0, k);
         u->count = p->rate[p->rates - 1].n - u->first;
         burn_from(p, u->land, SMOKE_PER_DATE, -1);
-        u->span = 20 + (u->t1 - t0 - SMOKE_PIVOT) * 2 / 5;
-        u->start = u->t1 + 9 + SMOKE_WAY;
-        free_ = u->t1 + SMOKE_RETURN > u->start + u->span - SMOKE_WAY ? u->t1 + SMOKE_RETURN : u->start + u->span - SMOKE_WAY;
     }
     ash(p, seed);
 }

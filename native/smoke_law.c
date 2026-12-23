@@ -17,6 +17,10 @@
  * the circulation has all three of its components, so a breath rolls up into a ring and goes on by itself, and air a finger
  * has turned keeps turning. a parcel the lungs hold rests in the magazine until its date.
  *
+ * a parcel moves for 1,500 dates and then rests where it is. it is asked nothing more and costs nothing more, its site
+ * stands, and on the way back it goes on from there. a register the law touches stays open while it runs and is written in
+ * its canonical bytes when somebody asks for them, so nothing is packed only to be unpacked.
+ *
  * integers only. what a rounding leaves over is carried by a dither drawn from the parcel and the date, the same on the way
  * back. */
 #include "cavity.h"
@@ -32,7 +36,7 @@ enum { SX = SMOKE_NX + 4, SY = SMOKE_NY + 4, SZ = SMOKE_NZ + 4, PLANE = SX * SY,
 #define RADIX UINT64_C(1000000000000000)
 
 typedef struct { int32_t nx, ny, nz, sx, sy; int32_t *w[3], *p[3]; } Level;
-typedef struct { int32_t y0, y1, z0, z1; } Box;
+typedef struct { int32_t y0, y1, z0, z1, x0, x1; } Box;          /* x0 and x1 in eights */
 enum { WALK_BINS = (SMOKE_NX / 2) * (SMOKE_NY / 2) * (SMOKE_NZ / 2), WALK_EVERY = 32 };
 
 typedef struct {
@@ -44,7 +48,7 @@ typedef struct {
     int32_t n[NODES], b[NODES], t1[NODES], t2[NODES];
     int32_t field[2][3][NODES + NODES / 4];
     Level lv[LV];
-    int32_t open_live, open_n; int64_t walk_date;
+    int32_t open_live, open_n, held[2], stale; int64_t walk_date;
     int32_t walk[SMOKE_N], walked; uint32_t bins[WALK_BINS + 1];    /* the parcels in the order of their cells, so a date walks the chamber once */
 } Scratch;
 
@@ -65,8 +69,8 @@ FN int32_t at_index(const Level *l, int32_t i, int32_t j, int32_t k) { return ((
 
 FN uint32_t fold23(uint64_t v) { return (uint32_t)((v ^ (v >> 23) ^ (v >> 46)) & UINT64_C(0x7fffff)); }
 
-static void film_open(const SmokeWorld *w, Scratch *s, int f, int32_t registers) {
-    for (int32_t r = 0; r < registers; r++) {
+static void film_open(const SmokeWorld *w, Scratch *s, int f, int32_t from, int32_t to) {
+    for (int32_t r = from; r < to; r++) {
         const uint64_t *q = w->film[f][r] + 4;
         const int32_t base = r * SMOKE_SLOTS;
         for (int32_t i = 0; i < SMOKE_SLOTS; i++, q += 2) {
@@ -87,9 +91,9 @@ static void film_open(const SmokeWorld *w, Scratch *s, int f, int32_t registers)
 
 /* writes the canonical register: sorted sites, count, both folds. the order of the last date is nearly the order of
  * this one, so the sort is a short walk. */
-static void film_close(SmokeWorld *w, Scratch *s, int f, int32_t registers) {
+static void film_close(SmokeWorld *w, Scratch *s, int f, int32_t from, int32_t to) {
     uint64_t kb[SMOKE_SLOTS], ko[SMOKE_SLOTS];
-    for (int32_t r = 0; r < registers; r++) {
+    for (int32_t r = from; r < to; r++) {
         const int32_t base = r * SMOKE_SLOTS;
         uint8_t *ord = s->order[f][r];
         uint32_t fb = 0, fo = 0;
@@ -135,22 +139,31 @@ static void given(const SmokeWorld *w, Scratch *s, int32_t pull, int32_t first, 
         if (sign > 0) s->walk[s->walked++] = i;
     }
 }
-static void gives(const SmokeWorld *w, Scratch *s, int64_t t, int sign) {
-    if (t < 0) return;
+/* who comes into the chamber on a date: some from the paper, some from the lips */
+typedef struct { int32_t pull, first, end; } Group;
+static int32_t comers(const Scratch *s, int64_t t, Group g[4]) {
     const SmokePlan *p = &s->plan;
-    int32_t a = smoke_burnt(p, t), b = smoke_burnt(p, t + 1);
-    if (a < b && s->out[a] == s->born[a]) given(w, s, -1, a, b, t, sign);
-    for (int32_t k = p->pulls - 1; k >= 0 && k >= p->pulls - SMOKE_PULLS; k--) {
+    int32_t n = 0;
+    if (t < 0) return 0;
+    const int32_t a = smoke_burnt(p, t), b = smoke_burnt(p, t + 1);
+    if (a < b && s->out[a] == s->born[a]) g[n++] = (Group){ -1, a, b };
+    for (int32_t k = p->pulls - 1; k >= 0 && n < 4; k--) {
         const SmokePull *u = &p->pull[k];
         if (t < u->start || t >= u->start + u->span) continue;
         const int64_t d = t - u->start;                                       /* parcel j comes at start + j span / count */
-        given(w, s, k, u->first + (int32_t)((d * u->count + u->span - 1) / u->span), u->first + (int32_t)(((d + 1) * u->count + u->span - 1) / u->span), t, sign);
+        g[n++] = (Group){ k, u->first + (int32_t)((d * u->count + u->span - 1) / u->span), u->first + (int32_t)(((d + 1) * u->count + u->span - 1) / u->span) };
     }
+    return n;
+}
+static void gives(const SmokeWorld *w, Scratch *s, int64_t t, int sign) {
+    Group g[4];
+    const int32_t n = comers(s, t, g);
+    for (int32_t i = 0; i < n; i++) given(w, s, g[i].pull, g[i].first, g[i].end, t, sign);
 }
 
 /* ── the turn between the films ────────────────────────────────────────────────────────────────── */
 
-static void films_turn(Scratch *s, int64_t t, int32_t live, int dir) {
+static void films_turn(Scratch *s, int64_t t, int dir) {
     if (!(t & 1)) return;
     static const uint8_t perm[6][3] = { { 0, 1, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 0, 2, 1 }, { 2, 1, 0 }, { 1, 0, 2 } };
     const uint64_t h = mix64((uint64_t)t ^ UINT64_C(0x5eed));
@@ -163,7 +176,8 @@ static void films_turn(Scratch *s, int64_t t, int32_t live, int dir) {
     }
     const int32_t two[3] = { TWO_X, TWO_X, TWO_Z };
     int32_t *a[3] = { s->x[0], s->y[0], s->z[0] }, *b[3] = { s->x[1], s->y[1], s->z[1] };
-    for (int32_t i = 0; i < live; i++) {
+    for (int32_t q = 0; q < s->walked; q++) {
+        const int32_t i = s->walk[q];
         int32_t d[3], m[3], e[3];
         for (int k = 0; k < 3; k++) { d[k] = apart(a[k][i], b[k][i], two[k]); m[k] = b[k][i] + halve(d[k]); }
         if (dir > 0) {
@@ -231,7 +245,9 @@ static void clear(int32_t *f, const Level *l, const Box *b) {      /* the box an
 }
 
 static Box box_up(const Box *b, const Level *l, int32_t rim) {      /* the box one level coarser, with a rim, inside the level */
-    Box o = { (b->y0 >> 1) - rim, ((b->y1 + 1) >> 1) + rim, (b->z0 >> 1) - rim, ((b->z1 + 1) >> 1) + rim };
+    Box o = { (b->y0 >> 1) - rim, ((b->y1 + 1) >> 1) + rim, (b->z0 >> 1) - rim, ((b->z1 + 1) >> 1) + rim, ((b->x0 >> 1) - rim) & ~7, ((b->x1 >> 1) + rim + 7) & ~7 };
+    if (o.x0 < 0) o.x0 = 0;
+    if (o.x1 > l->nx) o.x1 = l->nx;
     if (o.y0 < 0) o.y0 = 0;
     if (o.z0 < 0) o.z0 = 0;
     if (o.y1 > l->ny) o.y1 = l->ny;
@@ -258,9 +274,9 @@ static void wind(Scratch *s, int c, const Box *box, int px, int py, int pz) {
         const int32_t Y = a->sx, Z = a->sx * a->sy;
         clear(l->w[c], l, &b[v + 1]);
         for (int32_t k = b[v].z0 >> 1; k < (b[v].z1 + 1) >> 1; k++) for (int32_t j = b[v].y0 >> 1; j < (b[v].y1 + 1) >> 1; j++) {
-            const int32_t *q = a->w[c] + at_index(a, 0, 2 * j, 2 * k);
+            const int32_t *q = a->w[c] + at_index(a, b[v].x0, 2 * j, 2 * k);
             int32_t *o = l->w[c] + at_index(l, 0, j, k);
-            for (int32_t i = 0; i < l->nx; i += 4, q += 8) {
+            for (int32_t i = b[v].x0 >> 1; i < (b[v].x1 + 1) >> 1; i += 4, q += 8) {
                 const i4 e = i4_load(q) + i4_load(q + Y) + i4_load(q + Z) + i4_load(q + Z + Y), d = i4_load(q + 4) + i4_load(q + 4 + Y) + i4_load(q + 4 + Z) + i4_load(q + 4 + Z + Y);
                 const i4 sum = __builtin_shufflevector(e, d, 0, 2, 4, 6) + __builtin_shufflevector(e, d, 1, 3, 5, 7);
                 if (i + 4 <= l->nx) i4_store(o + i, sum); else for (int32_t n = i; n < l->nx; n++) o[n] = sum[n - i];
@@ -275,11 +291,11 @@ static void wind(Scratch *s, int c, const Box *box, int px, int py, int pz) {
         for (int32_t k = b[v].z0 - 2; k < b[v].z1 + 2; k++) {
             for (int32_t j = b[v].y0 - 2; j < b[v].y1 + 2; j++) {
                 const int32_t *q = l->w[c] + at_index(l, 0, j, k); int32_t *o = s->t1 + (j + 2) * Y + 2;
-                for (int32_t i = 0; i < l->nx; i += 4) i4_store(o + i, blur5(q + i, 1));
+                for (int32_t i = b[v].x0; i < b[v].x1; i += 4) i4_store(o + i, blur5(q + i, 1));
             }
             for (int32_t j = b[v].y0; j < b[v].y1; j++) {
                 const int32_t *q = s->t1 + (j + 2) * Y + 2; int32_t *o = s->t2 + at_index(l, 0, j, k);
-                for (int32_t i = 0; i < l->nx; i += 4) i4_store(o + i, blur5(q + i, Y));
+                for (int32_t i = b[v].x0; i < b[v].x1; i += 4) i4_store(o + i, blur5(q + i, Y));
             }
         }
         for (int32_t k = b[v].z0; k < b[v].z1; k++) for (int32_t j = b[v].y0; j < b[v].y1; j++) {
@@ -288,9 +304,9 @@ static void wind(Scratch *s, int c, const Box *box, int px, int py, int pz) {
             if (u) {                                      /* trilinear from the eight nearest: 27, 9, 3, 1 of 64 */
                 const int32_t dk = (k & 1) ? u->sx * u->sy : -u->sx * u->sy, dj = (j & 1) ? u->sx : -u->sx;
                 const int32_t *r = u->p[c] + at_index(u, -1, j >> 1, k >> 1);
-                for (int32_t i = 0; i < u->nx + 2; i += 4) i4_store(wide + i, 9 * i4_load(r + i) + 3 * (i4_load(r + i + dj) + i4_load(r + i + dk)) + i4_load(r + i + dj + dk));
+                for (int32_t i = b[v].x0 >> 1; i < (b[v].x1 >> 1) + 2; i += 4) i4_store(wide + i, 9 * i4_load(r + i) + 3 * (i4_load(r + i + dj) + i4_load(r + i + dk)) + i4_load(r + i + dj + dk));
             }
-            for (int32_t i = 0; i < l->nx; i += 8) {
+            for (int32_t i = b[v].x0; i < b[v].x1; i += 8) {
                 i4 f = i4_round(blur5(q + i, Z), v), g = i + 4 < l->nx ? i4_round(blur5(q + i + 4, Z), v) : f;
                 if (u) {
                     const i4 m = 3 * i4_load(wide + 1 + i / 2), lo = m + i4_load(wide + i / 2), hi = m + i4_load(wide + 2 + i / 2);
@@ -312,42 +328,67 @@ enum { STIR_LOG2 = 13, STIR_R = 1 << STIR_LOG2, STIR_TURN = 1, COOLED = 1000 }; 
 /* ── one date ──────────────────────────────────────────────────────────────────────────────────── */
 
 /* sums do not know the order they were added in, so the order is free: it follows the cells, and is made anew now and then.
- * the walk is every parcel in the chamber at date t, and nothing else. */
-static void walk_make(Scratch *s, int f, int64_t t) {
+ * the walk is every parcel that came into the chamber from one date to another, and nothing else. */
+static void walk_make(Scratch *s, int f, int64_t from, int64_t to) {
     const int32_t *X = s->x[f], *Y = s->y[f], *Z = s->z[f], *out = s->out;
-    const int32_t n = smoke_burnt(&s->plan, t);
+    const int32_t a = smoke_first(&s->plan, from - 1 + SMOKE_LIFE), n = smoke_burnt(&s->plan, to + 1);
     for (int32_t k = 0; k <= WALK_BINS; k++) s->bins[k] = 0;
 #define BIN(i) (((uint32_t)((Z[i] < SMOKE_WZ ? Z[i] : TWO_Z - 1 - Z[i]) >> (SMOKE_CELL + 1)) * (SMOKE_NX / 2) * (SMOKE_NY / 2)) \
     + ((uint32_t)((Y[i] < SMOKE_WX ? Y[i] : TWO_X - 1 - Y[i]) >> (SMOKE_CELL + 1)) * (SMOKE_NX / 2)) + (uint32_t)((X[i] < SMOKE_WX ? X[i] : TWO_X - 1 - X[i]) >> (SMOKE_CELL + 1)))
-    for (int32_t i = 0; i < n; i++) if (out[i] < t) s->bins[BIN(i) + 1]++;
+    for (int32_t i = a; i < n; i++) if (out[i] >= from && out[i] <= to) s->bins[BIN(i) + 1]++;
     for (int32_t k = 0; k < WALK_BINS; k++) s->bins[k + 1] += s->bins[k];
     s->walked = (int32_t)s->bins[WALK_BINS];
-    for (int32_t i = 0; i < n; i++) if (out[i] < t) s->walk[s->bins[BIN(i)]++] = i;
+    for (int32_t i = a; i < n; i++) if (out[i] >= from && out[i] <= to) s->walk[s->bins[BIN(i)]++] = i;
 #undef BIN
+}
+static void walk_drop(Scratch *s, int64_t t) {                                  /* those that came on one date leave it */
+    const int32_t *out = s->out, x = (int32_t)t;
+    int32_t n = 0;
+    for (int32_t q = 0; q < s->walked; q++) { const int32_t i = s->walk[q]; s->walk[n] = i; n += out[i] != x; }
+    s->walked = n;
+}
+/* the walk of the date before this one, or of the one after it, becomes this one's. on the way out those whose time is up
+ * leave it; on the way back they join it again and those that came leave it. */
+static void walk_to(Scratch *s, int f, int64_t t, int dir) {
+    if (dir > 0) {
+        if (t % WALK_EVERY == 0 || s->walk_date != t - 1) walk_make(s, f, t - SMOKE_LIFE + 1, t - 1); else walk_drop(s, t - SMOKE_LIFE);
+    } else if (s->walk_date != t) {
+        Group g[4];
+        if (t % WALK_EVERY == 0 || s->walk_date != t + 1) walk_make(s, f, t - SMOKE_LIFE + 1, t);
+        else {
+            walk_drop(s, t + 1);
+            const int32_t n = comers(s, t + 1 - SMOKE_LIFE, g);
+            for (int32_t k = 0; k < n; k++) for (int32_t i = g[k].first; i < g[k].end; i++) s->walk[s->walked++] = i;
+        }
+    }
+    s->walk_date = t;
 }
 FN int32_t dithered(int32_t v, int n, uint32_t h) { return (v + (int32_t)(h & ((1u << n) - 1u))) >> n; }
 
 static void smoke_date(SmokeWorld *w, Scratch *s, int dir) {
     const int64_t t = dir > 0 ? w->date : w->date - 1;                        /* the date entered, or undone */
     const int r = (int)(t & 1), m = r ^ 1;                                    /* the film read, the film moved */
-    const int32_t all = smoke_burnt(&s->plan, t + 1);                         /* every parcel out of the magazine is among the first `all` */
-    if (dir > 0) { if (!(t % WALK_EVERY) || s->walk_date != t) walk_make(s, r, t); gives(w, s, t, +1); s->walk_date = t + 1; }
-    else { films_turn(s, t, all, -1); walk_make(s, r, t + 1); s->walk_date = INT64_MIN; }
+    walk_to(s, r, t, dir);
+    if (dir > 0) gives(w, s, t, +1); else films_turn(s, t, -1);
     const int32_t live = s->walked;
     const int third = live > 0 && s->plan.pulls && t >= s->plan.pull[0].start; /* until a breath has come nothing turns about the upright */
     if (live > 0) {
         const Level *l = &s->lv[0];
         int32_t *X = s->x[r], *Y = s->y[r], *Z = s->z[r];
-        int32_t ylo = SMOKE_WX, yhi = 0, zlo = SMOKE_WZ, zhi = 0;
+        int32_t xlo = SMOKE_WX, xhi = 0, ylo = SMOKE_WX, yhi = 0, zlo = SMOKE_WZ, zhi = 0;
         for (int32_t q = 0; q < live; q++) {
             const int32_t i = s->walk[q];
-            const int32_t y = Y[i] < SMOKE_WX ? Y[i] : TWO_X - 1 - Y[i], z = Z[i] < SMOKE_WZ ? Z[i] : TWO_Z - 1 - Z[i];
+            const int32_t x = X[i] < SMOKE_WX ? X[i] : TWO_X - 1 - X[i], y = Y[i] < SMOKE_WX ? Y[i] : TWO_X - 1 - Y[i], z = Z[i] < SMOKE_WZ ? Z[i] : TWO_Z - 1 - Z[i];
+            if (x < xlo) xlo = x;
+            if (x > xhi) xhi = x;
             if (y < ylo) ylo = y;
             if (y > yhi) yhi = y;
             if (z < zlo) zlo = z;
             if (z > zhi) zhi = z;
         }
-        Box b = { ((ylo >> SMOKE_CELL) - 1) & ~1, ((yhi >> SMOKE_CELL) + 3) & ~1, ((zlo >> SMOKE_CELL) - 1) & ~1, ((zhi >> SMOKE_CELL) + 3) & ~1 };
+        Box b = { ((ylo >> SMOKE_CELL) - 1) & ~1, ((yhi >> SMOKE_CELL) + 3) & ~1, ((zlo >> SMOKE_CELL) - 1) & ~1, ((zhi >> SMOKE_CELL) + 3) & ~1, ((xlo >> SMOKE_CELL) - 2) & ~7, ((xhi >> SMOKE_CELL) + 10) & ~7 };
+        if (b.x0 < 0) b.x0 = 0;
+        if (b.x1 > SMOKE_NX) b.x1 = SMOKE_NX;
         if (b.y0 < 0) b.y0 = 0;
         if (b.z0 < 0) b.z0 = 0;
         if (b.y1 > SMOKE_NY) b.y1 = SMOKE_NY;
@@ -445,7 +486,7 @@ static void smoke_date(SmokeWorld *w, Scratch *s, int dir) {
             CX[i] = spun(CX[i] + dir * s->kx[i]); CY[i] = spun(CY[i] + dir * s->ky[i]);
         }
     }
-    if (dir > 0) films_turn(s, t, all, +1);
+    if (dir > 0) films_turn(s, t, +1);
     else gives(w, s, t, -1);
     w->date += dir;
 }
@@ -460,22 +501,36 @@ const SmokePlan *smoke_plan_of(const SmokeWorld *w, void *scratch, const int32_t
     return plan_of(w, s);
 }
 
+int32_t smoke_first(const SmokePlan *p, int64_t t) { return smoke_burnt(p, t - SMOKE_LIFE - SMOKE_WAITS); }
+
+/* the registers that hold what moves are opened once, and more of them as it goes on */
+static void opened(const SmokeWorld *w, Scratch *s, int32_t from, int32_t to) {
+    if (s->held[0] >= s->held[1]) { s->held[0] = from; s->held[1] = from; }
+    for (int f = 0; f < 2; f++) { film_open(w, s, f, from < s->held[0] ? from : s->held[0], s->held[0]); film_open(w, s, f, s->held[1], to > s->held[1] ? to : s->held[1]); }
+    if (from < s->held[0]) s->held[0] = from;
+    if (to > s->held[1]) s->held[1] = to;
+}
+void smoke_close(SmokeWorld *w, void *scratch) {
+    Scratch *s = (Scratch *)scratch;
+    if (s->stale) for (int f = 0; f < 2; f++) film_close(w, s, f, s->held[0], s->held[1]);
+    s->stale = 0;
+}
 void smoke_run(SmokeWorld *w, void *scratch, int32_t dates) {
     Scratch *s = (Scratch *)scratch;
-    const int64_t to = w->date + dates;
+    const int64_t to = w->date + dates, low = to < w->date ? to : w->date, high = to > w->date ? to : w->date;
+    const uint32_t age = s->plan.age;
     const SmokePlan *p = plan_of(w, s);
-    const int32_t n = (smoke_burnt(p, to > w->date ? to : w->date) + SMOKE_SLOTS - 1) / SMOKE_SLOTS;      /* registers with a parcel out of the magazine */
-    for (int f = 0; f < 2; f++) film_open(w, s, f, n);
-    s->walk_date = INT64_MIN;
+    if (p->age != age) s->walk_date = INT64_MIN;                              /* other hands: who comes when is another list */
+    opened(w, s, smoke_first(p, low) / SMOKE_SLOTS, (smoke_burnt(p, high) + SMOKE_SLOTS - 1) / SMOKE_SLOTS);
     for (int32_t k = 0; k < (dates < 0 ? -dates : dates); k++) smoke_date(w, s, dates < 0 ? -1 : 1);
-    for (int f = 0; f < 2; f++) film_close(w, s, f, n);
+    if (dates) s->stale = 1;
     s->open_n = smoke_burnt(p, w->date); s->open_live = 0;
-    for (int32_t i = 0; i < s->open_n; i++) s->open_live += s->out[i] < w->date;
+    for (int32_t i = smoke_first(p, w->date); i < s->open_n; i++) s->open_live += s->out[i] < w->date && s->out[i] >= w->date - SMOKE_LIFE;
 }
 
 void smoke_arrive(SmokeWorld *w, void *scratch, const uint64_t seed[2]) {
     Scratch *s = (Scratch *)scratch;
-    w->date = 0; w->seed[0] = seed[0]; w->seed[1] = seed[1]; w->pad = 0; s->walked = 0; s->plan.rates = 0;
+    w->date = 0; w->seed[0] = seed[0]; w->seed[1] = seed[1]; w->pad = 0; s->walked = 0; s->plan.rates = 0; s->walk_date = INT64_MIN; s->held[0] = s->held[1] = 0; s->stale = 0;
     int32_t *at = &s->field[0][0][0], *pt = &s->field[1][0][0];
     for (int v = 0; v < LV; v++) {
         Level *l = &s->lv[v];
@@ -496,7 +551,7 @@ void smoke_arrive(SmokeWorld *w, void *scratch, const uint64_t seed[2]) {
             s->x[f][p] = SMOKE_WX / 2; s->y[f][p] = SMOKE_WX / 2; s->z[f][p] = 0; s->cx[f][p] = 0; s->cy[f][p] = 0; s->cz[f][p] = 0; s->order[f][r][i] = (uint8_t)i;
         }
     }
-    for (int f = 0; f < 2; f++) film_close(w, s, f, SMOKE_REGISTERS);
+    for (int f = 0; f < 2; f++) film_close(w, s, f, 0, SMOKE_REGISTERS);
     s->open_live = 0; s->open_n = 0;
 }
 
@@ -513,8 +568,8 @@ int32_t smoke_live(const void *scratch) { return ((const Scratch *)scratch)->ope
 void smoke_stats(const void *scratch, int32_t out[6]) {
     const Scratch *s = (const Scratch *)scratch;
     int32_t c = 0, d = 0, g = 0, p = 0; int64_t sum = 0;
-    for (int32_t i = 0; i < s->open_n; i++) {
-        if (s->out[i] >= s->walk_date && s->walk_date > 0) continue;
+    for (int32_t q = 0; q < s->walked; q++) {
+        const int32_t i = s->walk[q];
         int32_t v = s->cz[0][i] < 0 ? -s->cz[0][i] : s->cz[0][i]; if (v > c) c = v;
         v = s->cx[0][i] < 0 ? -s->cx[0][i] : s->cx[0][i]; if (v > c) c = v;
         v = s->cy[0][i] < 0 ? -s->cy[0][i] : s->cy[0][i]; if (v > c) c = v;
