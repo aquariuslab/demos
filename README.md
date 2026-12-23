@@ -10,11 +10,11 @@ five reversible interactive instruments built on softspace, consolidated in one 
 
 ## instruments
 
-- [`smoke`](https://smoke.aquariuslab.org/): one cigarette in the dark. hold to pull, let go to puff and hold again before it is down, tap it to ash it, carry it, stir the smoke, look around it, then run all of it backward to the match (`smoke.aquariuslab.org`, from `native/`, `cut/` and `stack/`).
-- `water/`: glass, liquid pour, impact fracture, and exact rewind (`water.aquariuslab.org`, from `fb0fdc1`).
-- `beach/`: shallow-water shoreline, sculpted sand, live sun, and rewind (`beach.aquariuslab.org`, from `d233a2e`).
-- `brot/`: eight fractal families with deep zoom and reversible flight (`brot.aquariuslab.org`, from `1fde0f7`).
-- `fluid/`: 65,536-particle waterfall with zero-rebuild reversal (`fluid.aquariuslab.org`, from `4736470`).
+- [`smoke`](https://smoke.aquariuslab.org/): hold to pull and let go to puff. turn the clock back to the match. the smoke lives in [qbit](https://git.colony.technology/qbit) registers.
+- [`water`](https://water.aquariuslab.org/): drag the glass to lift or tilt it. scroll to rewind (`water/`, from `fb0fdc1`).
+- [`beach`](https://beach.aquariuslab.org/): touch the surf. press `R` to reverse time (`beach/`, from `d233a2e`).
+- [`brot`](https://brot.aquariuslab.org/): pinch to zoom. press `R` to retrace the path (`brot/`, from `1fde0f7`).
+- [`fluid`](https://fluid.aquariuslab.org/): drag the stone through the waterfall. tap the clock to reverse the running flow (`fluid/`, from `4736470`).
 
 ## layout
 
