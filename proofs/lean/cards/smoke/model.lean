@@ -186,6 +186,36 @@ theorem walk_is_free (f : Nat → Int) (l m : List Nat) (h : l.Perm m) : (l.map 
   | swap a b l => simp; omega
   | trans _ _ ih1 ih2 => exact ih1.trans ih2
 
+/-! the ash: friction is a gear, and nothing it takes is lost -/
+
+/-- the pace keeps `k` parts of `k + 1`. its remainder goes to the heat and the heat's remainder comes back -/
+def rub (k : Int) (p : Int × Int) : Int × Int := (p.1 / (k + 1) * k + p.2 % k, p.2 / k * (k + 1) + p.1 % (k + 1))
+def unrub (k : Int) (p : Int × Int) : Int × Int := (p.1 / k * (k + 1) + p.2 % (k + 1), p.2 / (k + 1) * k + p.1 % k)
+theorem quotient_and_rest (a b m : Int) (h : 0 ≤ b) (g : b < m) : (a * m + b) / m = a ∧ (a * m + b) % m = b := by
+  have n : m ≠ 0 := by omega
+  constructor
+  · rw [Int.add_comm, Int.add_mul_ediv_right _ _ n, Int.ediv_eq_zero_of_lt h g]; omega
+  · rw [Int.add_comm, Int.add_mul_emod_self_right, Int.emod_eq_of_lt h g]
+theorem friction_returns (k : Int) (h : 0 < k) (p : Int × Int) : unrub k (rub k p) = p := by
+  have a := quotient_and_rest (p.1 / (k + 1)) (p.2 % k) k (Int.emod_nonneg _ (by omega)) (Int.emod_lt_of_pos _ h)
+  have b := quotient_and_rest (p.2 / k) (p.1 % (k + 1)) (k + 1) (Int.emod_nonneg _ (by omega)) (Int.emod_lt_of_pos _ (by omega))
+  unfold unrub rub
+  ext
+  · simp only [a.1, b.2]; have := Int.mul_ediv_add_emod p.1 (k + 1); rw [Int.mul_comm] at this; exact this
+  · simp only [b.1, a.2]; have := Int.mul_ediv_add_emod p.2 k; rw [Int.mul_comm] at this; exact this
+/-- so no two grains come to rest the same way: what they were stands in their heat -/
+theorem friction_erases_nothing (k : Int) (h : 0 < k) (p q : Int × Int) (e : rub k p = rub k q) : p = q := by
+  rw [← friction_returns k h p, ← friction_returns k h q, e]
+/-- a grain keeps the step it first struck at, so on the way back that step and no other is undone -/
+theorem first_strike_is_known (met now : Nat) (h : met = 0) : (if met = 0 then now else met) = now ∧ ∀ later, now < later → now ≠ later := by
+  refine ⟨by simp [h], fun later l => by omega⟩
+
+/-- a push shared over three grains is the whole push -/
+theorem shared_push_is_whole (f a b : Int) : (f - a - b) + a + b = f := by omega
+/-- a grain is pushed from where they all stand, so the step back finds them there and takes the same push away -/
+theorem step_returns (push : Int → Int) (x v : Int) : let v1 := v + push x; let x1 := x + v1; (x1 - v1, v1 - push (x1 - v1)) = (x, v) := by
+  simp only [Int.add_sub_cancel]
+
 /-- the dial's circle: the least multiple of four at or above what the accuracy asks -/
 theorem bins_multiple_of_four (x : Nat) : (x + 3) / 4 * 4 % 4 = 0 ∧ x ≤ (x + 3) / 4 * 4 ∧ (x + 3) / 4 * 4 < x + 4 := by omega
 
@@ -205,4 +235,9 @@ end smoke
 #print axioms smoke.circulations_exact
 #print axioms smoke.circulations_fit
 #print axioms smoke.walk_is_free
+#print axioms smoke.friction_returns
+#print axioms smoke.friction_erases_nothing
+#print axioms smoke.first_strike_is_known
+#print axioms smoke.shared_push_is_whole
+#print axioms smoke.step_returns
 #print axioms smoke.bins_multiple_of_four

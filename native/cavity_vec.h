@@ -28,7 +28,22 @@ CV_FN f4 f4_max(f4 a, f4 b) { return f4_pick((i4)(a > b), a, b); }
 CV_FN f4 f4_clamp01(f4 a) { return f4_min(f4_max(a, f4_set(0.f)), f4_set(1.f)); }
 CV_FN i4 i4_min(i4 a, i4 b) { return i4_pick((i4)(a < b), a, b); }
 CV_FN i4 i4_max(i4 a, i4 b) { return i4_pick((i4)(a > b), a, b); }
+/* the sums of the products of neighbours */
+CV_FN i4 h8_dot(h8 a, h8 b) {
+#if defined(__wasm_simd128__)
+    return (i4)__builtin_wasm_dot_s_i32x4_i16x8(a, b);
+#elif defined(__SSE2__)
+    typedef short v8 __attribute__((vector_size(16)));
+    return (i4)__builtin_ia32_pmaddwd128((v8)a, (v8)b);
+#else
+    const i4 x = (i4)a, y = (i4)b;
+    return ((x << 16) >> 16) * ((y << 16) >> 16) + (x >> 16) * (y >> 16);
+#endif
+}
 CV_FN int i4_any(i4 a) { typedef uint64_t l2 __attribute__((vector_size(16))); const l2 q = (l2)a; return (q[0] | q[1]) != 0; }
+CV_FN int i4_all(i4 a) { typedef uint64_t l2 __attribute__((vector_size(16))); const l2 q = (l2)a; return (q[0] & q[1]) == ~UINT64_C(0); }
+CV_FN float f4_least(f4 a) { a = f4_min(a, __builtin_shufflevector(a, a, 2, 3, 0, 1)); return f4_min(a, __builtin_shufflevector(a, a, 1, 0, 3, 2))[0]; }
+CV_FN float f4_most(f4 a) { a = f4_max(a, __builtin_shufflevector(a, a, 2, 3, 0, 1)); return f4_max(a, __builtin_shufflevector(a, a, 1, 0, 3, 2))[0]; }
 CV_FN f4 f4_from(i4 a) { return __builtin_convertvector(a, f4); }
 CV_FN i4 i4_from(f4 a) { return __builtin_convertvector(a, i4); }   /* toward zero; callers keep lanes in range */
 

@@ -7,9 +7,9 @@
 #define LANE_ORIGIN UINT64_C(100000000000000)
 
 static struct {
-    uint32_t role, lane, lanes, w, h, visit, log_age, arrived, sight_n, mounts;
+    uint32_t role, lane, lanes, w, h, visit, log_age, arrived, sight_n, mounts, moved, seen;
     uint8_t *world, *sight[2], *light, *arena;
-    uint32_t span[3], row, was[4];
+    uint32_t span[5];
     CavityOrder order;
     CavityAnswer answer;
 } C __attribute__((aligned(16)));
@@ -33,37 +33,36 @@ void cavity_give(void *p, uint64_t bytes) { given = (uint8_t *)p; given_bytes = 
 void *cavity_place(uint64_t bytes) { return bytes <= given_bytes ? given : (uint8_t *)0; }
 #endif
 
-static LlConfig lattice(uint32_t w, uint32_t h, uint32_t lane, uint32_t lanes) {
+static LlConfig lattice(uint32_t w, uint32_t h) {          /* every lane can hold every row, and touches only those it draws */
     LlConfig c;
     __builtin_memset(&c, 0, sizeof c);
-    c.width = w; c.height = h; c.flags = LL_CFG_SETTLED | LL_CFG_CODED | LL_CFG_FRAMEBUFFER;
-    c.reserved = lane | (lanes << 8) | ((uint32_t)CAVITY_STRIPE_LOG2 << 16);
+    c.width = w; c.height = h; c.flags = LL_CFG_SETTLED | LL_CFG_BYTES;
     return c;
 }
 
-static uint64_t parts(uint32_t w, uint32_t h, uint32_t lane, uint32_t lanes, uint32_t role, uint64_t at[5]) {
-    const LlConfig c = lattice(w, h, lane, lanes);
+static uint64_t parts(uint32_t w, uint32_t h, uint32_t lanes, uint32_t role, uint64_t at[5]) {
+    const LlConfig c = lattice(w, h);
     at[0] = role & CAVITY_LAW ? up64(law_bytes()) : 0u;
     at[1] = up64(law_sight_bytes());
     at[4] = role & CAVITY_LIGHT ? at[1] : 0u;
-    at[2] = role & CAVITY_LIGHT ? up64(law_light_bytes((int32_t)w, (int32_t)h, (int32_t)lane, (int32_t)lanes)) : 0u;
+    at[2] = role & CAVITY_LIGHT ? up64(law_light_bytes((int32_t)w, (int32_t)h, (int32_t)lanes)) : 0u;
     at[3] = role & CAVITY_LIGHT ? up64(ll_arena_bytes(&c)) : 0u;
     return at[0] + at[1] + at[4] + at[2] + at[3];
 }
-CV_API uint64_t cavity_bytes(uint32_t w, uint32_t h, uint32_t lane, uint32_t lanes, uint32_t role) { uint64_t at[5]; return parts(w, h, lane, lanes, role, at); }
+CV_API uint64_t cavity_bytes(uint32_t w, uint32_t h, uint32_t lane, uint32_t lanes, uint32_t role) { uint64_t at[5]; (void)lane; return parts(w, h, lanes, role, at); }
 
 /* a lane mounts once a surface. the world stands at the foot of its slab and keeps its date when the surface changes. */
 CV_API int32_t cavity_mount(uint32_t w, uint32_t h, uint32_t lane, uint32_t lanes, uint32_t role) {
     uint64_t at[5];
-    const LlConfig c = lattice(w, h, lane, lanes);
-    uint8_t *base = (uint8_t *)cavity_place(parts(w, h, lane, lanes, role, at));
+    const LlConfig c = lattice(w, h);
+    uint8_t *base = (uint8_t *)cavity_place(parts(w, h, lanes, role, at));
     if (!base || !w || !h || lane >= lanes || lanes >= CAVITY_LANES || (C.role && C.role != role)) return -1;
     C.world = base; C.sight[0] = base + at[0]; C.sight[1] = at[4] ? C.sight[0] + at[1] : C.sight[0]; C.light = C.sight[1] + (at[4] ? at[4] : at[1]); C.arena = C.light + at[2];
-    C.mounts++; __builtin_memset(C.was, 0, sizeof C.was); C.role = role; C.lane = lane; C.lanes = lanes; C.w = w; C.h = h;
+    C.mounts++; C.role = role; C.lane = lane; C.lanes = lanes; C.w = w; C.h = h;
     __builtin_memset(&C.answer, 0, sizeof C.answer);              /* a new surface has shown nothing yet */
     if (!(role & CAVITY_LIGHT)) return 0;
     if (ll_init(C.arena, at[3], &c) != 0) return -2;
-    return law_light_mount(C.light, (int32_t)w, (int32_t)h, (int32_t)lane, (int32_t)lanes);
+    return law_light_mount(C.light, (int32_t)w, (int32_t)h, (int32_t)lanes);
 }
 
 CV_API CavityOrder  *cavity_order(void)  { return &C.order; }
@@ -99,46 +98,46 @@ CV_API uint8_t *cavity_sight(uint32_t i) { return C.sight[i & 1u]; }
 CV_API uint32_t cavity_sight_n(void) { return C.sight_n; }
 CV_API uint32_t cavity_sight_room(void) { return (uint32_t)up64(law_sight_bytes()); }
 
-CV_API uint32_t cavity_light(uint32_t a_, uint32_t b) {
-    /* a frame that asks nothing new costs nothing */
+/* the frame between sights a and b: opened once in every lane. 0 when it asks nothing new, and then it costs nothing */
+CV_API uint32_t cavity_light_open(uint32_t a, uint32_t b) {
     static CavityOrder last; static uint32_t shown;
     int same = shown == C.mounts && last.sight[0] == C.order.sight[0] && last.sight[1] == C.order.sight[1] && last.between == C.order.between && last.open[0] == C.order.open[0] && last.open[1] == C.order.open[1] && !(C.order.ask & 2u);
     for (int i = 0; i < CAVITY_VIEW; i++) same &= last.view[i] == C.order.view[i];
-    last = C.order; shown = C.mounts;
+    last = C.order; shown = C.mounts; C.moved = 0;
+    C.answer.date = law_sight_date(C.sight[C.order.between < 32768 ? a & 1u : b & 1u]); C.seen = b & 1u;
     ll_frame_begin(0);
-    const uint32_t n = same ? 0u : law_light(C.light, C.sight[a_ & 1u], C.sight[b & 1u], (float)C.order.between * (1.f / 65536.f), (int32_t)C.w, (int32_t)C.h, &C.order);
+    if (!same) law_light_open(C.light, C.sight[a & 1u], C.sight[b & 1u], (float)C.order.between * (1.f / 65536.f), (int32_t)C.w, (int32_t)C.h, &C.order);
+    return !same;
+}
+/* one band of it, and what there is to send of that band: the columns and rows that changed and where they stand here, or 0. these
+ * bytes go to the screen and no others: each observer goes at its own rate. `whole` when this lane was not the last to draw it. */
+CV_API const uint32_t *cavity_light_band(uint32_t q, uint32_t whole) {
+    const uint32_t y0 = q * CAVITY_BAND, y1 = y0 + CAVITY_BAND < C.h ? y0 + CAVITY_BAND : C.h;
+    if (whole) ll_settled_forget(y0, y1);
+    C.moved += law_light_band(C.light, (int32_t)q, whole != 0);
+    uint32_t e[2], *o = C.span;
+    o[0] = C.w; o[1] = y1; o[2] = 0; o[3] = y0;
+    for (uint32_t y = y0; y < y1; y++) if (ll_settled_span(y, e)) {
+        if (e[0] < o[0]) o[0] = e[0];
+        if (e[1] > o[2]) o[2] = e[1];
+        if (o[1] == y1) o[1] = y;
+        o[3] = y + 1u;
+    }
+    if (o[0] >= o[2]) return (const uint32_t *)0;
+    o[4] = (uint32_t)(uintptr_t)(ll_framebuffer() + ((uint64_t)o[1] * C.w + o[0]) * 4u);
+    return o;
+}
+CV_API uint32_t cavity_light_close(void) {
     ll_frame_end();
     CavityAnswer *a = &C.answer;
-    a->date = law_sight_date(C.sight[C.order.between < 32768 ? a_ & 1u : b & 1u]); a->moved = n;
+    a->moved = C.moved;
     if (!(C.role & CAVITY_LAW)) a->faults = 0;
-    for (uint32_t i = 0; i < 4; i++) a->rect[i] = ll_present_rect(i);
+    a->touching = law_touching(C.light, C.sight[C.seen]);
     if (C.order.ask & 2u) a->faults += ll_parity_scan() + (ll_seal_audit() != 1);
-    C.row = 0;
-    return n;
+    return C.moved;
 }
 CV_API void cavity_spent(uint32_t law_us, uint32_t light_us) { C.answer.law_us = law_us; C.answer.light_us = light_us; }
 
-/* the next run of changed bytes: where it stands here, where it goes on the plate, how long it is. 0 when none is left.
- * there are two plates and a frame goes on the one the page does not read, so it carries what the last frame changed too. */
-CV_API const uint32_t *cavity_span(void) {
-    const uint32_t *a = C.answer.rect, *b = C.was;
-    uint32_t y0 = a[0] < a[2] ? a[1] : C.h, y1 = a[0] < a[2] ? a[3] : 0u;
-    if (b[0] < b[2]) { if (b[1] < y0) y0 = b[1]; if (b[3] > y1) y1 = b[3]; }
-    if (y0 >= y1) { for (int i = 0; i < 4; i++) C.was[i] = a[i]; return (const uint32_t *)0; }
-    if (C.row < y0) C.row = y0;
-    while (C.row < y1) {
-        const uint32_t y = C.row, s = y >> CAVITY_STRIPE_LOG2;
-        uint32_t end = (s + 1u) << CAVITY_STRIPE_LOG2;
-        if (end > y1) end = y1;
-        C.row = end;
-        if (s % C.lanes != C.lane) continue;
-        const uint8_t *from = ll_framebuffer() + (uint64_t)(uint32_t)ll_settled_row(y) * C.w * 4u;
-        C.span[0] = (uint32_t)(uintptr_t)from; C.span[1] = y * C.w * 4u; C.span[2] = (end - y) * C.w * 4u;
-        return C.span;
-    }
-    for (int i = 0; i < 4; i++) C.was[i] = a[i];
-    return (const uint32_t *)0;
-}
 const void *cavity_world(void) { return C.world; }
 
 /* ── the registers of the inputs ───────────────────────────────────────────────────────────────── */

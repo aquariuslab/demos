@@ -193,6 +193,7 @@ typedef struct {
 #define LL_CFG_FRAMEBUFFER 0x1u /* maintain an RGBA8 present buffer (W * H * 4 bytes)          */
 #define LL_CFG_SETTLED     0x2u /* observers of an external law: see ll_settle_run              */
 #define LL_CFG_CODED       0x4u /* settled samples stand in the display's own code: shown as they are, upper eight bits */
+#define LL_CFG_BYTES       0x8u /* settled samples are the display's own bytes, R | G << 8 | B << 16, and the present buffer is the observers themselves */
 
 /* Section 4 ledgers. Each column is reported on its own; no column is summed into another. */
 typedef struct {
@@ -340,16 +341,23 @@ LL_API void     ll_frame_end(void);
 
 /* The settled lattice (LL_CFG_SETTLED): observers of an external law that finds its own changes.
  *
- * The arena is 16 B per device pixel, plus 4 B with LL_CFG_FRAMEBUFFER. It holds no cell, no plate, no active list and
- * no ring: the law owns the world, the law's inverse owns the past, and a frame is a run of samples between
+ * The arena is 4 B per device pixel with LL_CFG_BYTES, or 4 B and 4 B more with LL_CFG_FRAMEBUFFER. It holds no cell, no plate, no active list and no
+ * ring: the law owns the world, the law's inverse owns the past, and a frame is a run of samples between
  * ll_frame_begin(0) and ll_frame_end(). An observer that already holds its sample sleeps through the run with 0 writes.
- * Any other takes the sample, moves the seal sum and is at rest again at once.
+ * Any other takes the sample and is at rest again at once, and a count of its row goes with the change.
+ *
+ * An observer is held open as one word. Its 16-byte record is a function of that word alone, written when it is asked for,
+ * so the seal of a surface is a function of the picture and of nothing else: the way back gives the seal of the way out.
  *
  * One surface is dealt to `lanes` instances in stripes of rows. A lane allocates its own rows only and addresses, hashes
  * and seals every observer by its place on the whole surface, so the sums of the lanes add to the sum of the whole. */
 LL_API uint32_t ll_settle_run(uint32_t x0, uint32_t y, uint32_t n, const uint32_t *rgb10); /* R[9:0] | G[19:10] | B[29:20]; returns observers changed */
+LL_API int32_t  ll_settled_seal(void);       /* seals what has changed since the last seal. 1, or 0 when an observer was written by anything but a run */
+LL_API int32_t  ll_settled_words(uint32_t x, uint32_t y, uint32_t *out4);        /* the record of one observer of this lane, as it stands in the seal */
 LL_API void     ll_settled_sum_add(uint64_t sum[2], const uint64_t other[2]);   /* the observer sums of two lanes, as one */
 LL_API int32_t  ll_settled_row(uint32_t y);  /* row of this lane's present buffer that holds surface row y, or -1 */
+LL_API void     ll_settled_forget(uint32_t y0, uint32_t y1);                     /* gives up rows [y0, y1): another instance holds them now. the seal goes with them */
+LL_API int32_t  ll_settled_span(uint32_t y, uint32_t *out2);                     /* the columns [out2[0], out2[1]) of row y that changed in this frame, or 0: what there is to send to the screen */
 LL_API uint32_t ll_settled_audit_row(uint32_t y, const uint32_t *rgb10); /* observers of row y that differ from a fresh query */
 
 /* Pure query of one pixel against the current Layer 2 (no state change). out3 receives the sample. */

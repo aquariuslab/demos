@@ -25,6 +25,7 @@
  * back. */
 #include "cavity.h"
 #include "smoke.h"
+#include "smoke_roll.h"
 #include "cavity_vec.h"
 
 #define FN static inline __attribute__((unused))
@@ -44,6 +45,8 @@ typedef struct {
     uint8_t order[2][SMOKE_REGISTERS][SMOKE_SLOTS];                                         /* names by rank */
     int32_t dx[SMOKE_N], dy[SMOKE_N], dz[SMOKE_N], kx[SMOKE_N], ky[SMOKE_N], near_n[SMOKE_N], born[SMOKE_N], out[SMOKE_N];
     SmokePlan plan;
+    SmokeKept kept;
+    SmokeSkin skin; int32_t skinned, lost;                                                  /* the pieces its ash comes in; grains that did not come back as they left */
     uint16_t heat[SMOKE_AGES];
     int32_t n[NODES], b[NODES], t1[NODES], t2[NODES];
     int32_t field[2][3][NODES + NODES / 4];
@@ -488,6 +491,7 @@ static void smoke_date(SmokeWorld *w, Scratch *s, int dir) {
     }
     if (dir > 0) films_turn(s, t, +1);
     else gives(w, s, t, -1);
+    s->lost += smoke_ash_date(&w->ash, &s->skin, &s->plan, t, dir);
     w->date += dir;
 }
 
@@ -552,7 +556,9 @@ void smoke_arrive(SmokeWorld *w, void *scratch, const uint64_t seed[2]) {
         }
     }
     for (int f = 0; f < 2; f++) film_close(w, s, f, 0, SMOKE_REGISTERS);
-    s->open_live = 0; s->open_n = 0;
+    s->open_live = 0; s->open_n = 0; s->lost = 0; s->kept.room = 0; s->kept.at = INT64_MIN;
+    if (!s->skinned) { smoke_roll_skin(&s->skin, seed[0]); s->skinned = 1; }
+    smoke_ash_new(&w->ash);
 }
 
 /* the middle of its films, folded into the chamber: where the light finds a parcel, and how crowded it is there */
@@ -565,6 +571,8 @@ int32_t smoke_place(const void *scratch, int32_t i, int32_t at[3]) {
 }
 const int32_t *smoke_density(const void *scratch) { return ((const Scratch *)scratch)->n; }
 int32_t smoke_live(const void *scratch) { return ((const Scratch *)scratch)->open_live; }
+int32_t smoke_lost(const void *scratch) { return ((const Scratch *)scratch)->lost; }
+SmokeKept *smoke_kept(const void *scratch) { return (SmokeKept *)(uintptr_t)&((const Scratch *)scratch)->kept; }
 void smoke_stats(const void *scratch, int32_t out[6]) {
     const Scratch *s = (const Scratch *)scratch;
     int32_t c = 0, d = 0, g = 0, p = 0; int64_t sum = 0;

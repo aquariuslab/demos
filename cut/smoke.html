@@ -31,6 +31,10 @@ html{background:#000}
 main{position:relative;width:100%;height:100vh;min-height:100lvh;height:max(100lvh,var(--panel,0px));overflow-anchor:none;touch-action:none}
 #glass{position:relative;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
 #glass:active{cursor:grabbing}
+#quick{position:absolute;top:50%;left:50%;width:2px;height:2px;overflow:scroll;scrollbar-width:none;overscroll-behavior:contain;opacity:.01;pointer-events:none}
+#quick i{display:block;width:1px;height:9999px}
+#quick.on{animation:quick 1s linear infinite alternate}
+@keyframes quick{to{transform:translateX(1px)}}
 #line,#guide,#hint{position:fixed;left:max(16px,calc(env(safe-area-inset-left) + 12px));color:#fff;font:13px/16px BudMax,ui-monospace,monospace;letter-spacing:.04em;white-space:pre;pointer-events:none;text-shadow:0 0 1px #000e,0 0 5px #0008,0 1px 10px #0006}
 #line{top:calc(max(9px,env(safe-area-inset-top)) + 16px)}
 #guide{top:calc(max(9px,env(safe-area-inset-top)) + 38px);color:#ffffffc4}
@@ -59,7 +63,8 @@ button:focus-visible,a:focus-visible{outline:1.5px solid #ffd299;outline-offset:
 </head>
 <body>
 <main>
-<canvas id="glass" data-n="1" data-law="@LAW@" data-lane="@LANE@" data-kilo="@KB@" role="img" aria-label="a lit cigarette standing on a dark table. drag to look around, pinch to come closer. drag the cigarette to carry it, tap it to knock the ash off, drag the smoke to stir it."></canvas>
+<canvas id="glass" data-n="1" data-law="@LAW@" data-lane="@LANE@" data-room="@ROOM@" data-kilo="@KB@" role="img" aria-label="a lit cigarette standing on a dark table. drag to look around, pinch to come closer. drag the cigarette to carry it, tap it to knock the ash off, drag the smoke to stir it."></canvas>
+<i id="quick" aria-hidden="true"><i></i></i>
 </main>
 <div id="line" data-t="6"></div>
 <div id="guide" data-t="7"></div>

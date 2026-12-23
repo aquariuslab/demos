@@ -2,11 +2,12 @@
 #   make smoke      build site/smoke
 #   make verify     the stack against its lock, the proofs, and every gate of the law on two builds and the module
 #   make water beach brot fluid   the four instruments in their own folders
+# it takes clang with wasm-ld, binaryen's wasm-opt, node and lean 4.35.0.
 CC ?= cc
 LEAN ?= lean
 NODE ?= node
-CFLAGS := -std=c11 -Wall -Wextra -Werror -ffp-contract=off -DCOLONY_CAVITY_SHIM -Inative -Istack
-CORES := stack/liquidlight_core.c stack/qbit.c
+CFLAGS := -std=c11 -Wall -Wextra -Werror -ffp-contract=off -DCOLONY_CAVITY_SHIM -DLL_SETTLED_ONLY -Inative -Istack
+CORES := stack/liquidlight_core.c stack/qbit.c stack/softpoint.c
 CAVITY := native/cavity.c native/cavity_dial.c native/cavity_lens.c native/cavity_link.c
 MODULE := native/cavity_shell.c native/cavity_shim.c
 SMOKE := $(wildcard native/smoke_*.c)
@@ -33,6 +34,10 @@ gates: smoke .build/smoke-o3 .build/smoke-o0
 	./.build/smoke-o3 entropy 1000 8000 32
 	./.build/smoke-o3 dial 200000
 	./.build/smoke-o3 lanes 900 1640 750
+	./.build/smoke-o3 rest 642 1202 440 200
+	for s in "777 610 200" "1001 701 200" "403 875 300"; do $(NODE) tools/meter.mjs smoke whole $$s || exit 1; done
+	$(NODE) tools/meter.mjs smoke deal 480 900 3 240
+	@for s in 1 2 3 4 5 6 7 8; do SEED=$$s $(NODE) tools/meter.mjs smoke crew 480 900 4 240 || exit 1; done
 	@for s in 1 2 3 4 5 6 7 8 9 10 11 12; do ./.build/smoke-o3 visit $$s 24 .build/visit-$$s.txt || exit 1; done
 	@for s in 13 14 15 16; do ./.build/smoke-o3 visit $$s 70 || exit 1; done
 	$(NODE) tools/meter.mjs smoke link $$(ls .build/visit-*.txt)

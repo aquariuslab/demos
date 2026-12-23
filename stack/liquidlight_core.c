@@ -621,8 +621,10 @@ typedef struct {
     uint32_t audit[4];
     uint32_t prect[4];
     uint32_t etag;             /* 1 + (frame epoch mod 7): the tag written by this frame's commits */
-    /* settled lattice (LL_CFG_SETTLED): the rows this instance holds */
+    /* settled lattice (LL_CFG_SETTLED): the rows this instance holds, the count that goes with each, its part of the seal
+     * and whether it has changed since */
     uint32_t settled, lane, lanes, stl, rows;
+    uint32_t *row_count, (*row_sum)[4], (*row_span)[2]; uint8_t *row_stale, *row_set; int64_t sealed_epoch;
 } LlState;
 
 static LlState G;
@@ -635,11 +637,21 @@ typedef struct {
     uint32_t xb_n[3], xb_total, fl_cap;
     uint64_t ring_cap;
     uint64_t o_obs, o_cause, o_active_a, o_active_b, o_cells, o_cell_key, o_cell_flag, o_cell_queue, o_acc;
-    uint64_t o_kx, o_ky;                 /* settled lattice: the powers of its seal */
+    uint64_t o_kx, o_ky, o_count, o_sum, o_span, o_stale, o_set;   /* settled lattice: the powers of its seal, and what is kept of a row */
     uint64_t o_plate, o_pacc, o_plate_flag, o_plate_queue, o_tile_stamp, o_tile_list;
     uint64_t o_col_flag, o_col_stale, o_col_scan, o_hil4, o_ent, o_ring, o_xb_pool, o_xb_tab[3], o_fl, o_fb;
     uint64_t total;
 } LlLayout;
+
+/* a module whose surfaces are all settled is built with LL_SETTLED_ONLY: the lattice of cells, its plate, its ring and its
+ * scenes are then never reached, and the linker leaves them out. */
+#if defined(LL_SETTLED_ONLY)
+#define LL_IS_SETTLED 1u
+#define LL_IS_SETTLED_CFG(c) 1
+#else
+#define LL_IS_SETTLED G.settled
+#define LL_IS_SETTLED_CFG(c) ((c)->flags & LL_CFG_SETTLED)
+#endif
 
 static uint64_t ll_bump(uint64_t *cursor, uint64_t bytes) {
     const uint64_t at = (*cursor + 15u) & ~UINT64_C(15);
@@ -659,18 +671,22 @@ static uint32_t ll_stripe_rows(uint32_t h, uint32_t lane, uint32_t lanes, uint32
 
 static int ll_layout(const LlConfig *cfg, LlLayout *L) {
     if (!cfg || cfg->width == 0u || cfg->height == 0u || cfg->width > 32768u || cfg->height > 32768u) return 0;
-    if (cfg->flags & LL_CFG_SETTLED) {
+#if defined(LL_SETTLED_ONLY)
+    if (!(cfg->flags & LL_CFG_SETTLED)) return 0;
+#endif
+    if (LL_IS_SETTLED_CFG(cfg)) {
         const uint32_t lane = cfg->reserved & 255u, lanes = (cfg->reserved >> 8) & 255u ? (cfg->reserved >> 8) & 255u : 1u;
         const uint32_t stl = (cfg->reserved >> 16) & 15u ? (cfg->reserved >> 16) & 15u : 5u;
         if (lane >= lanes) return 0;
         ll_zero(L, sizeof *L);
         L->W = cfg->width; L->H = cfg->height; L->cs = 4u; L->Lu = 4u; L->Lp = 7u;
-        const uint64_t local = (uint64_t)L->W * ll_stripe_rows(L->H, lane, lanes, stl);
+        const uint64_t rows = ll_stripe_rows(L->H, lane, lanes, stl), local = (uint64_t)L->W * rows;
         uint64_t at = 0u;
-        L->o_obs = ll_bump(&at, local * 16u);
-        L->o_fb = (cfg->flags & LL_CFG_FRAMEBUFFER) ? ll_bump(&at, local * 4u) : 0u;
+        L->o_obs = ll_bump(&at, local * 4u);
+        L->o_fb = cfg->flags & LL_CFG_BYTES ? L->o_obs : (cfg->flags & LL_CFG_FRAMEBUFFER) ? ll_bump(&at, local * 4u) : 0u;
         L->o_kx = ll_bump(&at, (uint64_t)L->W * 64u);
         L->o_ky = ll_bump(&at, (uint64_t)L->H * 16u);
+        L->o_count = ll_bump(&at, rows * 4u); L->o_sum = ll_bump(&at, rows * 16u); L->o_span = ll_bump(&at, rows * 8u); L->o_stale = ll_bump(&at, rows); L->o_set = ll_bump(&at, rows);
         L->total = (at + 15u) & ~UINT64_C(15);
         return 1;
     }
@@ -780,7 +796,7 @@ static inline uint32_t ll_surface_row(uint32_t local) {
 }
 
 static uint64_t ll_sealed_bytes(void) {
-    if (G.settled) return (uint64_t)G.W * G.rows * 16u;
+    if (LL_IS_SETTLED) return (uint64_t)G.W * G.rows * 16u;
     return (uint64_t)G.W * G.H * 16u + (uint64_t)G.n_cells * 32u + (uint64_t)G.T * 16u;
 }
 
@@ -853,9 +869,9 @@ LL_API int32_t ll_seal_verify_envelope(void) {
 
 /* the settled lattice seals its records with a polynomial instead of a tag each. a record is the four integers its words
  * stand above vacuum. word i of the record at (x, y) is multiplied by a^(4x+i+1) b^(y+1) in the field of 2^31 - 1, at four
- * points (a, b) drawn from the seal key, and the four sums are the seal: linear, so a changed record adds the product of
- * its difference, lanes add to the whole, and a settled record costs nothing. two different surfaces of W by H share all
- * four sums with probability at most ((4W + H) / (2^31 - 2))^4. the envelope over the sums is unchanged. */
+ * points (a, b) drawn from the seal key, and the four sums are the seal: linear, so a row that changed adds the difference
+ * of its part and lanes add to the whole. two different surfaces of W by H share all four sums with probability at most
+ * ((4W + H) / (2^31 - 2))^4. the envelope over the sums is unchanged. */
 #define LL_P31 INT64_C(0x7FFFFFFF)
 static int32_t (*g_kx)[4][4];             /* [x][point][word] */
 static uint32_t (*g_ky)[4];               /* [y][point] */
@@ -872,15 +888,35 @@ LL_API void ll_settled_sum_add(uint64_t sum[2], const uint64_t other[2]) {
     ll_points_add(&s, r);
     sum[0] = s.lo; sum[1] = s.hi;
 }
-static void ll_settled_row_sum(LlU128 *a, uint32_t y, const uint32_t *p) {   /* one row from its records */
-    uint32_t r[4] = { 0u, 0u, 0u, 0u };
-    for (uint32_t x = 0; x < G.W; x++, p += 4) for (int k = 0; k < 4; k++) for (int i = 0; i < 4; i++) {
-        const uint32_t d = p[i] - LL_VACUUM_WORD;
-        const int64_t w = (int64_t)(d & 0xFFFFu) + (int64_t)ll_mod31((int64_t)(d >> 16) << 16);
-        r[k] = ll_mod31((int64_t)r[k] + ll_mod31((int64_t)g_kx[x][k][i] * (int64_t)ll_mod31(w)));
+/* an observer at rest is one open word: its sample, and that it has one. its record is a function of that word alone, so it
+ * is written when somebody asks for it and nothing is packed only to be unpacked. with LL_CFG_BYTES the open word is the
+ * pixel itself, red first and alpha whole, and there is no other buffer: what the screen is sent is what the lattice holds. */
+#define LL_HELD (LL_IS_BYTES ? UINT32_C(0x00FFFFFF) : UINT32_C(0x3FFFFFFF))
+#define LL_SEEN (LL_IS_BYTES ? UINT32_C(0xFF000000) : UINT32_C(0x40000000))
+#define LL_IS_BYTES (G.cfg.flags & LL_CFG_BYTES)
+static uint32_t ll_ten(uint32_t b) { return (b << 2) | (b >> 6); }                            /* the ten bits a byte of the display stands for */
+static uint32_t ll_settled_sample(uint32_t open) { return LL_IS_BYTES ? ll_ten(open & 255u) | ll_ten((open >> 8) & 255u) << 10 | ll_ten((open >> 16) & 255u) << 20 : open & LL_HELD; }
+static uint32_t g_settled_crc[4][1024];
+static void ll_settled_record(uint32_t open, uint32_t w[4]) {
+    if (!(open & LL_SEEN)) { for (int i = 0; i < 4; i++) w[i] = LL_VACUUM_WORD; return; }
+    const uint32_t v = ll_settled_sample(open);
+    w[0] = LL_VACUUM_WORD | (v & LL_MANT_MASK);
+    w[1] = LL_VACUUM_WORD | (v >> 23);
+    w[2] = LL_VACUUM_WORD;
+    w[3] = LL_VACUUM_WORD | 2u | (g_settled_crc[0][v & 1023u] ^ g_settled_crc[1][(v >> 10) & 1023u] ^ g_settled_crc[2][v >> 20] ^ g_settled_crc[3][128]);
+}
+static void ll_settled_row_sum(uint32_t r[4], uint32_t y, const uint32_t *p) {   /* one row from its observers */
+    int64_t acc[4] = { 0, 0, 0, 0 };
+    for (uint32_t x = 0; x < G.W; x++) {
+        if (!(p[x] & LL_SEEN)) continue;
+        uint32_t w[4];
+        ll_settled_record(p[x], w);
+        for (int k = 0; k < 4; k++) {                /* the differences stand below bit 23, so 128 of them add in 64 bits unreduced */
+            for (int i = 0; i < 4; i++) acc[k] += (int64_t)g_kx[x][k][i] * (int64_t)(w[i] - LL_VACUUM_WORD);
+            if ((x & 31u) == 31u) acc[k] = ll_fold31(acc[k]);
+        }
     }
-    for (int k = 0; k < 4; k++) r[k] = ll_mod31((int64_t)r[k] * g_ky[y][k]);
-    ll_points_add(a, r);
+    for (int k = 0; k < 4; k++) r[k] = ll_mod31((int64_t)ll_mod31(acc[k]) * g_ky[y][k]);
 }
 static void ll_settled_keys(uint8_t *kx, uint8_t *ky) {
     static const uint32_t none[4] = { 0u, 0u, 0u, 0u };
@@ -897,11 +933,12 @@ static void ll_settled_keys(uint8_t *kx, uint8_t *ky) {
 
 static void ll_sums_recompute(LlU128 *so, LlU128 *sc, LlU128 *sp) {
     LlU128 a = { 0u, 0u }, b = { 0u, 0u }, c = { 0u, 0u };
-    if (G.settled) {
+    if (LL_IS_SETTLED) {
         for (uint32_t r = 0; r < G.rows; r++) {
-            const uint64_t first = (uint64_t)ll_surface_row(r) * G.W;
-            const uint32_t *p = G.obs + (uint64_t)r * G.W * 4u;
-            ll_settled_row_sum(&a, (uint32_t)(first / G.W), p);
+            uint32_t part[4];
+            if (!G.row_set[r]) continue;
+            ll_settled_row_sum(part, ll_surface_row(r), G.obs + (uint64_t)r * G.W);
+            ll_points_add(&a, part);
         }
         *so = a; *sc = b; *sp = c;
         return;
@@ -917,9 +954,10 @@ static void ll_sums_recompute(LlU128 *so, LlU128 *sc, LlU128 *sp) {
     *so = a; *sc = b; *sp = c;
 }
 
+static uint32_t ll_settled_recount(uint32_t r);
 /* Full audit: recompute the three additive sums from every carrier, then check the envelope. */
 LL_API int32_t ll_seal_audit(void) {
-    if (!G.ready) return 0;
+    if (!G.ready || (LL_IS_SETTLED && !ll_settled_seal())) return 0;
     LlU128 a, b, c;
     ll_sums_recompute(&a, &b, &c);
     const uint64_t diff = (a.lo ^ G.sum_obs.lo) | (a.hi ^ G.sum_obs.hi) | (b.lo ^ G.sum_cell.lo) | (b.hi ^ G.sum_cell.hi)
@@ -930,8 +968,8 @@ LL_API int32_t ll_seal_audit(void) {
 LL_API uint32_t ll_parity_scan(void) {
     if (!G.ready) return 0xFFFFFFFFu;
     uint32_t bad = 0;
-    const uint64_t px = (uint64_t)G.W * (G.settled ? G.rows : G.H);
-    for (uint64_t i = 0; i < px; i++) bad += (uint32_t)(ll_carrier16_check(G.obs + i * 4u) ^ 1);
+    if (LL_IS_SETTLED) { for (uint32_t r = 0; r < G.rows; r++) bad += ll_settled_recount(r) != G.row_count[r]; }
+    else { const uint64_t px = (uint64_t)G.W * G.H; for (uint64_t i = 0; i < px; i++) bad += (uint32_t)(ll_carrier16_check(G.obs + i * 4u) ^ 1); }
     for (uint32_t i = 0; i < G.n_cells; i++) bad += (uint32_t)(ll_cell32_check(G.cells + (uint64_t)i * 8u) ^ 1);
     for (uint32_t i = 0; i < G.T; i++) bad += (uint32_t)(ll_carrier16_check(G.plate + (uint64_t)i * 4u) ^ 1);
     for (int i = 0; i < 4; i++) bad += (uint32_t)(ll_carrier16_check(G.seal.header + 4 * i) ^ 1);
@@ -1653,7 +1691,7 @@ LL_API int32_t ll_entity_launch(uint32_t id, int32_t vx, int32_t vy, int32_t vz,
 static int32_t ll_apply_cell(uint32_t cu, uint32_t cv, uint32_t slab, uint32_t material,
                              uint32_t area_q8, int32_t nu, int32_t nv, int32_t sign, int record) {
     static const int32_t zero6[6] = { 0, 0, 0, 0, 0, 0 };
-    if (!G.ready || G.settled || cu >= G.U || cv >= G.V || slab >= LL_SLABS || material >= 16u) return -1;
+    if (!G.ready || LL_IS_SETTLED || cu >= G.U || cv >= G.V || slab >= LL_SLABS || material >= 16u) return -1;
     if ((sign != 1 && sign != -1) || area_q8 == 0u) return -2;
     if (record && !ll_event_room()) return -3;
     nu = ll_clamp32(nu, -127, 127); nv = ll_clamp32(nv, -127, 127);
@@ -1686,7 +1724,7 @@ LL_API int32_t ll_exchange_cell(uint32_t cu, uint32_t cv, uint32_t slab, uint32_
  * caustic texels, exactly as ll_entity_add would deposit them. Nothing is logged and nothing is stored. */
 LL_API int32_t ll_exchange_entity(uint32_t kind, uint32_t material, int32_t x, int32_t y, int32_t z,
                                   uint32_t radius_q4, uint32_t tilt_phase, uint32_t azimuth_phase, int32_t sign) {
-    if (!G.ready || G.settled || kind > LL_KIND_EMITTER || material >= 16u || radius_q4 > 65535u) return -1;
+    if (!G.ready || LL_IS_SETTLED || kind > LL_KIND_EMITTER || material >= 16u || radius_q4 > 65535u) return -1;
     if (sign != 1 && sign != -1) return -2;
     LlEntity e;
     ll_zero(&e, sizeof e);
@@ -2166,6 +2204,16 @@ LL_API uint32_t ll_framebuffer_rebuild(void) {
     if (!G.ready || G.in_frame || !G.fb) return 0u;
     G.prect[0] = G.W; G.prect[1] = G.H; G.prect[2] = 0u; G.prect[3] = 0u;
     g_fb_changed = 0u;
+    if (LL_IS_SETTLED) {
+        for (uint32_t r = 0; r < G.rows && !LL_IS_BYTES; r++) for (uint32_t x = 0; x < G.W; x++) {
+            const uint64_t a = (uint64_t)r * G.W + x; const uint32_t v = G.row_set[r] ? G.obs[a] : 0u; uint8_t *q = G.fb + a * 4u;
+            const uint8_t is[4] = { ll_shown(v & 1023u), ll_shown((v >> 10) & 1023u), ll_shown((v >> 20) & 1023u), v & LL_SEEN ? 255u : 0u };
+            g_fb_changed += q[0] != is[0] || q[1] != is[1] || q[2] != is[2] || q[3] != is[3];
+            for (int i = 0; i < 4; i++) q[i] = is[i];
+        }
+        G.prect[0] = 0u; G.prect[1] = 0u; G.prect[2] = G.W; G.prect[3] = G.H;
+        return g_fb_changed;
+    }
     const uint64_t px = (uint64_t)G.W * G.H;
     for (uint64_t a = 0; a < px; a++) ll_fb_sync((uint32_t)a);
     return g_fb_changed;
@@ -2542,17 +2590,15 @@ LL_API void ll_commit_batch(uint32_t first, uint32_t count, const uint32_t *samp
 }
 
 LL_API void ll_query_pixel(uint32_t x, uint32_t y, uint32_t *out3) {
-    if (!G.ready || G.settled || x >= G.W || y >= G.H) { out3[0] = 0u; out3[1] = 0u; out3[2] = 0u; return; }
+    if (!G.ready || LL_IS_SETTLED || x >= G.W || y >= G.H) { out3[0] = 0u; out3[1] = 0u; out3[2] = 0u; return; }
     const LlSample q = llq_observe(&G.qf, G.cells, G.plate, G.hil4, x, y);
     out3[0] = q.w0; out3[1] = q.w1; out3[2] = q.w2;
 }
 
 /* ── The settled lattice: observers of an external law ─────────────────────────────────────────── */
 
-/* CRC-17 is linear over GF(2). A settled record carries three 10-bit radiances, the entropy and the epoch tag and
- * nothing else, so its parity is the XOR of four table words. */
-static uint32_t g_settled_crc[4][1024];
-
+/* CRC-17 is linear over GF(2). A settled record carries three 10-bit radiances and that it has them, so its parity is the
+ * XOR of four table words. */
 static void ll_settled_tables(void) {
     for (uint32_t v = 0; v < 1024u; v++) {
         for (uint32_t c = 0; c < 3u; c++) g_settled_crc[c][v] = ll_crc17_c16((uint64_t)v << (10u * c), 0u, 0u) << 6;
@@ -2571,47 +2617,49 @@ static void ll_settled_chain(void) {
 static void ll_settled_open(void) {
     G.in_frame = 1;
     G.hdr.frame_epoch++;
-    G.etag = (uint32_t)((uint64_t)G.hdr.frame_epoch % 7u) + 1u;
     G.hdr.flags = 0u; G.hdr.max_steps = 0u;
     G.hdr.woken = 0u; G.hdr.patch_observers = 0u; G.hdr.patch_cells = 0u; G.hdr.patch_plate = 0u;
     G.st.woken = 0u; G.st.query_count = 0u; G.st.changed_queries = 0u;
     G.prect[0] = G.W; G.prect[1] = G.H; G.prect[2] = 0u; G.prect[3] = 0u;
+    ll_zero(G.row_span, (uint64_t)G.rows * 8u);
 }
 
 static void ll_settled_close(void) {
     G.hdr.woken = (uint32_t)G.st.woken;
-    G.hdr.sum_obs[0] = G.sum_obs.lo; G.hdr.sum_obs[1] = G.sum_obs.hi;
-    ll_settled_chain();
-    ll_seal_commit(1);
     G.in_frame = 0;
 }
 
 LL_API int32_t ll_settled_row(uint32_t y) {
-    if (!G.settled || y >= G.H) return -1;
+    if (!LL_IS_SETTLED || y >= G.H) return -1;
     const uint32_t s = y >> G.stl;
     if (s % G.lanes != G.lane) return -1;
     return (int32_t)(((s / G.lanes) << G.stl) | (y & ((1u << G.stl) - 1u)));
 }
 
-/* the four products of one changed record. its words differ below bit 23, so 64 of them add in 64 bits unreduced. */
-static inline void ll_settled_change(int64_t acc[4][2], const int32_t key[4][4], const uint32_t was[4], const uint32_t is[4]) {
-#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12)
-    typedef int32_t i4_ __attribute__((vector_size(16)));
-    typedef int32_t i2_ __attribute__((vector_size(8)));
-    typedef int64_t l2_ __attribute__((vector_size(16)));
-    i4_ a, b;
-    __builtin_memcpy(&a, was, 16); __builtin_memcpy(&b, is, 16);
-    const i4_ d = b - a;
-    const l2_ d0 = __builtin_convertvector((i2_)__builtin_shufflevector(d, d, 0, 1), l2_), d1 = __builtin_convertvector((i2_)__builtin_shufflevector(d, d, 2, 3), l2_);
-    for (int k = 0; k < 4; k++) {
-        i4_ q; l2_ s;
-        __builtin_memcpy(&q, key[k], 16); __builtin_memcpy(&s, acc[k], 16);
-        s += d0 * __builtin_convertvector((i2_)__builtin_shufflevector(q, q, 0, 1), l2_) + d1 * __builtin_convertvector((i2_)__builtin_shufflevector(q, q, 2, 3), l2_);
-        __builtin_memcpy(acc[k], &s, 16);
+/* gives up rows y0 to y1: another instance holds them now, or their samples no longer stand. they have none until they are written again */
+LL_API void ll_settled_forget(uint32_t y0, uint32_t y1) {
+    for (uint32_t y = y0; y < y1; y++) {
+        const int32_t row = ll_settled_row(y);
+        if (row >= 0 && G.row_set[row]) { G.row_set[row] = 0u; G.row_count[row] = 0u; G.row_stale[row] = 1u; }
     }
-#else
-    for (int k = 0; k < 4; k++) for (int i = 0; i < 4; i++) acc[k][i & 1] += (int64_t)key[k][i] * (int64_t)(int32_t)(is[i] - was[i]);
-#endif
+}
+/* the columns of row y that changed in the frame that last closed, or in the one that is open. 0 when none did */
+LL_API int32_t ll_settled_span(uint32_t y, uint32_t *out2) {
+    const int32_t row = ll_settled_row(y);
+    if (row < 0 || !G.row_span[row][1]) return 0;
+    out2[0] = G.row_span[row][0]; out2[1] = G.row_span[row][1];
+    return 1;
+}
+
+/* a count goes with every change: the difference of the open word times an odd number that belongs to its column, modulo
+ * 2^32. an odd number has an inverse, so no observer can change alone without the count of its row showing it. */
+#define LL_COLUMN UINT32_C(0x3C6EF362)                          /* even, so a column's key x * LL_COLUMN + 1 is odd, and no change of one observer is lost on it */
+static uint32_t ll_settled_recount(uint32_t r) {
+    const uint32_t *p = G.obs + (uint64_t)r * G.W;
+    uint32_t n = 0u;
+    if (!G.row_set[r]) return 0u;
+    for (uint32_t x = 0; x < G.W; x++) n += p[x] * (x * LL_COLUMN + 1u);
+    return n;
 }
 
 LL_API uint32_t ll_settle_run(uint32_t x0, uint32_t y, uint32_t n, const uint32_t *rgb10) {
@@ -2619,46 +2667,53 @@ LL_API uint32_t ll_settle_run(uint32_t x0, uint32_t y, uint32_t n, const uint32_
     if (!G.in_frame || row < 0 || x0 >= G.W || !rgb10) return 0u;
     if (n > G.W - x0) n = G.W - x0;
     const uint64_t first = (uint64_t)(uint32_t)row * G.W + x0;
-    uint32_t *p = G.obs + first * 4u;
-    uint8_t *px = G.fb ? G.fb + first * 4u : (uint8_t *)0;
-    int64_t acc[4][2] = { { 0 } };
-    uint32_t changed = 0u, lo = n, hi = 0u;
-    for (uint32_t i = 0; i < n; i++, p += 4) {
-        const uint32_t v = rgb10[i] & 0x3FFFFFFFu;
-        const uint32_t old = (p[0] & LL_MANT_MASK) | ((p[1] & 0x7Fu) << 23);
-        if (old == v && (p[3] & 0xEu)) continue;   /* this observer already holds its sample: 0 writes */
-        uint32_t dr = 0u;
-        for (uint32_t c = 0; c < 30u; c += 10u) {
-            const int32_t d = (int32_t)((v >> c) & 1023u) - (int32_t)((old >> c) & 1023u);
-            const uint32_t m = (uint32_t)(d < 0 ? -d : d);
-            if (m > dr) dr = m;
-        }
-        const uint32_t ent = dr >= LL_SHOCK_DELTA || !(p[3] & 0xEu) ? 15u : ll_bitlen32(dr);
-        const uint32_t phi9 = (ent >> 1) | (G.etag << 6);
-        uint32_t nw[4];
-        nw[0] = LL_VACUUM_WORD | (v & LL_MANT_MASK);
-        nw[1] = LL_VACUUM_WORD | (v >> 23);
-        nw[2] = LL_VACUUM_WORD | ((ent & 1u) << 17) | ((phi9 & 0x1Fu) << 18);
-        nw[3] = LL_VACUUM_WORD | (phi9 >> 5) | (g_settled_crc[0][v & 1023u] ^ g_settled_crc[1][(v >> 10) & 1023u]
-              ^ g_settled_crc[2][v >> 20] ^ g_settled_crc[3][(phi9 << 1) | (ent & 1u)]);
-        ll_settled_change(acc, g_kx[x0 + i], p, nw);
-        p[0] = nw[0]; p[1] = nw[1]; p[2] = nw[2]; p[3] = nw[3];
-        if (px) {
-            uint8_t *q = px + (uint64_t)i * 4u;
-            q[0] = ll_shown(v & 1023u); q[1] = ll_shown((v >> 10) & 1023u); q[2] = ll_shown(v >> 20); q[3] = 255u;
-        }
-        if (changed == 0u) lo = i;
-        hi = i + 1u;
-        if ((++changed & 63u) == 0u) for (int k = 0; k < 4; k++) { acc[k][0] = ll_fold31(acc[k][0]); acc[k][1] = ll_fold31(acc[k][1]); }
+    uint32_t *p = G.obs + first;
+    uint8_t *px = G.fb && !LL_IS_BYTES ? G.fb + first * 4u : (uint8_t *)0;                      /* or the open words are the pixels */
+    const uint32_t held = LL_HELD, seen = LL_SEEN;
+    uint32_t i = 0u, changed = 0u, count = 0u, lo = n, hi = 0u;
+    if (!G.row_set[row]) {                                      /* the first samples of a row, or the first since it was given up */
+        G.row_set[row] = 1u;
+        ll_zero(G.obs + (uint64_t)(uint32_t)row * G.W, (uint64_t)G.W * 4u);
+        if (px) ll_zero(G.fb + (uint64_t)(uint32_t)row * G.W * 4u, (uint64_t)G.W * 4u);
     }
-    if (changed) {
-        uint32_t r[4];
-        for (int k = 0; k < 4; k++) r[k] = ll_mod31((int64_t)ll_mod31(ll_fold31(acc[k][0]) + ll_fold31(acc[k][1])) * g_ky[y][k]);
-        ll_points_add(&G.sum_obs, r);
+#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12)
+    if (g_coded || !px) {                                       /* eight observers at a time */
+        typedef uint32_t u4 __attribute__((vector_size(16)));
+        typedef uint64_t l2 __attribute__((vector_size(16)));
+        const u4 none = { 0u, 0u, 0u, 0u }, on = { 4u * LL_COLUMN, 4u * LL_COLUMN, 4u * LL_COLUMN, 4u * LL_COLUMN };
+        u4 key = { x0 * LL_COLUMN + 1u, (x0 + 1u) * LL_COLUMN + 1u, (x0 + 2u) * LL_COLUMN + 1u, (x0 + 3u) * LL_COLUMN + 1u }, sum = none, same = none, from[2] = { none, none }, to[2] = { none, none };
+        uint32_t woken = 0u;
+        for (; i + 8u <= n; i += 8u, key += on + on) {
+            u4 v, w, was, were;
+            __builtin_memcpy(&v, rgb10 + i, 16); __builtin_memcpy(&w, rgb10 + i + 4u, 16); __builtin_memcpy(&was, p + i, 16); __builtin_memcpy(&were, p + i + 4u, 16);
+            v = (v & held) | seen; w = (w & held) | seen;
+            const u4 d = v - was, e = w - were; const l2 any = (l2)(d | e);
+            if (!(any[0] | any[1])) continue;                  /* these observers already hold their samples: 0 writes */
+            __builtin_memcpy(p + i, &v, 16); __builtin_memcpy(p + i + 4u, &w, 16);
+            sum += d * key + e * (key + on); same -= (u4)(d == none) + (u4)(e == none);
+            if (!woken) { lo = i; from[0] = d; from[1] = e; }
+            woken += 8u; hi = i + 8u; to[0] = d; to[1] = e;
+            if (px) for (int k = 0; k < 2; k++) { const u4 z = k ? w : v, o = ((z >> 2) & 255u) | ((z >> 4) & 0xFF00u) | ((z >> 6) & 0xFF0000u) | 0xFF000000u; __builtin_memcpy(px + 4u * (uint64_t)(i + 4u * (uint32_t)k), &o, 16); }
+        }
+        changed = woken - (same[0] + same[1] + same[2] + same[3]); count = sum[0] + sum[1] + sum[2] + sum[3];
+        if (changed) { for (int k = 0; !from[k >> 2][k & 3]; k++) lo++; for (int k = 7; !to[k >> 2][k & 3]; k--) hi--; }
+    }
+#endif
+    for (; i < n; i++) {
+        const uint32_t v = (rgb10[i] & held) | seen, d = v - p[i];
+        if (!d) continue;                                       /* this observer already holds its sample: 0 writes */
+        p[i] = v; count += d * ((x0 + i) * LL_COLUMN + 1u);
+        if (px) { uint8_t *q = px + (uint64_t)i * 4u; q[0] = ll_shown(v & 1023u); q[1] = ll_shown((v >> 10) & 1023u); q[2] = ll_shown((v >> 20) & 1023u); q[3] = 255u; }
+        if (!changed++) lo = i;
+        hi = i + 1u;
     }
     G.st.query_count += n; G.st.woken += changed; G.st.changed_queries += changed;
     G.hdr.patch_observers += changed;
     if (changed) {
+        uint32_t *span = G.row_span[row];
+        G.row_count[row] += count; G.row_stale[row] = 1u;
+        if (!span[1] || x0 + lo < span[0]) span[0] = x0 + lo;
+        if (x0 + hi > span[1]) span[1] = x0 + hi;
         if (x0 + lo < G.prect[0]) G.prect[0] = x0 + lo;
         if (x0 + hi > G.prect[2]) G.prect[2] = x0 + hi;
         if (y < G.prect[1]) G.prect[1] = y;
@@ -2667,22 +2722,51 @@ LL_API uint32_t ll_settle_run(uint32_t x0, uint32_t y, uint32_t n, const uint32_
     return changed;
 }
 
+/* the seal is taken when it is asked for: the rows that changed since the last one give their records, and the envelope
+ * closes over the sums. a row whose count does not follow from its observers was written by something else, and the seal is refused. */
+LL_API int32_t ll_settled_seal(void) {
+    if (!G.ready || !LL_IS_SETTLED || G.in_frame) return 0;
+    for (uint32_t r = 0; r < G.rows; r++) if (ll_settled_recount(r) != G.row_count[r]) return 0;
+    for (uint32_t r = 0; r < G.rows; r++) {
+        if (!G.row_stale[r]) continue;
+        uint32_t is[4] = { 0u, 0u, 0u, 0u }, d[4];
+        if (G.row_set[r]) ll_settled_row_sum(is, ll_surface_row(r), G.obs + (uint64_t)r * G.W);
+        for (int k = 0; k < 4; k++) { d[k] = ll_mod31((int64_t)is[k] - (int64_t)G.row_sum[r][k]); G.row_sum[r][k] = is[k]; }
+        ll_points_add(&G.sum_obs, d);
+        G.row_stale[r] = 0u;
+    }
+    if (G.sealed_epoch == G.hdr.frame_epoch) return 1;          /* no frame has closed since */
+    G.sealed_epoch = G.hdr.frame_epoch;
+    G.hdr.sum_obs[0] = G.sum_obs.lo; G.hdr.sum_obs[1] = G.sum_obs.hi;
+    ll_settled_chain();
+    ll_seal_commit(1);
+    return 1;
+}
+
 /* Rows held by this lane whose observers differ from the given samples (one word per pixel of the whole row). */
 LL_API uint32_t ll_settled_audit_row(uint32_t y, const uint32_t *rgb10) {
     const int32_t row = ll_settled_row(y);
     if (row < 0 || !rgb10) return 0u;
-    const uint32_t *p = G.obs + (uint64_t)(uint32_t)row * G.W * 4u;
+    const uint32_t *p = G.obs + (uint64_t)(uint32_t)row * G.W;
     uint32_t bad = 0u;
-    for (uint32_t x = 0; x < G.W; x++, p += 4)
-        bad += (((p[0] & LL_MANT_MASK) | ((p[1] & 0x7Fu) << 23)) != (rgb10[x] & 0x3FFFFFFFu) || !(p[3] & 0xEu)) ? 1u : 0u;
+    if (!G.row_set[row]) return G.W;
+    for (uint32_t x = 0; x < G.W; x++) bad += p[x] != ((rgb10[x] & LL_HELD) | LL_SEEN);
     return bad;
+}
+
+/* the record of one observer of this lane as it stands in the seal: four words with parity */
+LL_API int32_t ll_settled_words(uint32_t x, uint32_t y, uint32_t *out4) {
+    const int32_t row = ll_settled_row(y);
+    if (row < 0 || x >= G.W || !out4) return 0;
+    ll_settled_record(G.row_set[row] ? G.obs[(uint64_t)(uint32_t)row * G.W + x] : 0u, out4);
+    return ll_carrier16_check(out4);
 }
 
 /* ── Frame protocol ────────────────────────────────────────────────────────────────────────────── */
 
 LL_API uint32_t ll_frame_begin(uint32_t world_ticks) {
     if (!G.ready || G.in_frame) return 0u;
-    if (G.settled) { ll_settled_open(); return 0u; }
+    if (LL_IS_SETTLED) { ll_settled_open(); return 0u; }
     G.in_frame = 1;
     ll_n2_open(world_ticks);
     G.hdr.frame_epoch++;
@@ -2705,7 +2789,7 @@ LL_API uint32_t ll_frame_begin(uint32_t world_ticks) {
 
 LL_API void ll_frame_end(void) {
     if (!G.ready || !G.in_frame) return;
-    if (G.settled) { ll_settled_close(); return; }
+    if (LL_IS_SETTLED) { ll_settled_close(); return; }
     for (uint32_t k = 0; k < G.n_active; k++) G.cause[G.active[k]] = 0u;
     for (uint32_t k = 0; k < G.n_scan; k++) G.col_flag[G.col_scan[k]] &= (uint8_t)(LL_COL_OCC | LL_COL_REFR);
     G.n_scan = 0u;
@@ -2744,7 +2828,7 @@ LL_API void ll_frame_end(void) {
 LL_API const LiquidLightFrameHeader *ll_frame_header(void) { return &G.hdr; }
 
 LL_API void ll_set_visible_rect(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {
-    if (!G.ready || G.settled) return;
+    if (!G.ready || LL_IS_SETTLED) return;
     if (x1 > G.W) x1 = G.W;
     if (y1 > G.H) y1 = G.H;
     if (x0 > x1) x0 = x1;
@@ -2779,7 +2863,7 @@ static uint32_t ll_audit_one(uint32_t addr, const uint32_t s3[3]) {
 }
 
 LL_API uint32_t ll_audit_rows(uint32_t y0, uint32_t y1) {
-    if (!G.ready || G.settled) return 0xFFFFFFFFu;
+    if (!G.ready || LL_IS_SETTLED) return 0xFFFFFFFFu;
     if (y1 > G.H) y1 = G.H;
     uint32_t bad = 0;
     for (uint32_t y = y0; y < y1; y++) {
@@ -2794,7 +2878,7 @@ LL_API uint32_t ll_audit_rows(uint32_t y0, uint32_t y1) {
 }
 
 LL_API uint32_t ll_audit_rows_external(uint32_t y0, uint32_t y1, const uint32_t *samples) {
-    if (!G.ready || !samples || G.settled) return 0xFFFFFFFFu;
+    if (!G.ready || !samples || LL_IS_SETTLED) return 0xFFFFFFFFu;
     if (y1 > G.H) y1 = G.H;
     uint32_t bad = 0;
     for (uint32_t y = y0; y < y1; y++) {
@@ -2811,7 +2895,8 @@ LL_API void ll_audit_reset(void) { G.audit[0] = 0u; G.audit[1] = 0u; G.audit[2] 
 
 LL_API int32_t ll_observer_read(uint32_t address, uint32_t *out_rgb10, uint32_t *out_n3a) {
     *out_rgb10 = 0u; *out_n3a = 0u;
-    if (!G.ready || (uint64_t)address >= (uint64_t)G.W * G.H) return 0;
+    if (!G.ready || (uint64_t)address >= (uint64_t)G.W * (LL_IS_SETTLED ? G.rows : G.H)) return 0;
+    if (LL_IS_SETTLED) { *out_rgb10 = G.row_set[address / G.W] ? ll_settled_sample(G.obs[address]) : 0u; return 1; }
     const uint32_t *p = G.obs + (uint64_t)address * 4u;
     if (!ll_carrier16_check(p)) return 0;   /* fail closed: outputs stay zero */
     uint64_t plo; uint32_t phi9, trit;
@@ -3269,7 +3354,7 @@ LL_API int32_t ll_init(void *arena, uint64_t arena_bytes, const LlConfig *cfg) {
     uint8_t *base = (uint8_t *)arena;
     G.cfg = *cfg;
     g_coded = 0u;
-    if (cfg->flags & LL_CFG_SETTLED) {
+    if (LL_IS_SETTLED_CFG(cfg)) {
         G.settled = 1u;
         g_coded = (cfg->flags & LL_CFG_CODED) != 0u;
         G.lane = cfg->reserved & 255u;
@@ -3285,6 +3370,7 @@ LL_API int32_t ll_init(void *arena, uint64_t arena_bytes, const LlConfig *cfg) {
         G.lvl_u[l] = L.lvl_u[l]; G.lvl_v[l] = L.lvl_v[l]; G.lvl_s[l] = L.lvl_s[l]; G.lvl_off[l] = L.lvl_off[l];
     }
     G.obs = (uint32_t *)(void *)(base + L.o_obs);
+    if (!LL_IS_SETTLED) {
     G.cause = base + L.o_cause;
     G.active = (uint32_t *)(void *)(base + L.o_active_a);
     G.prev_active = (uint32_t *)(void *)(base + L.o_active_b);
@@ -3311,11 +3397,15 @@ LL_API int32_t ll_init(void *arena, uint64_t arena_bytes, const LlConfig *cfg) {
     for (int k = 0; k < 3; k++) { G.xb_tab[k] = (uint32_t *)(void *)(base + L.o_xb_tab[k]); G.xb_tab_n[k] = L.xb_n[k]; }
     G.fl = (LlFreeInterval *)(void *)(base + L.o_fl);
     G.fl_cap = L.fl_cap;
-    G.fb = (cfg->flags & LL_CFG_FRAMEBUFFER) ? base + L.o_fb : (uint8_t *)0;
+    }
+    G.fb = (cfg->flags & (LL_CFG_FRAMEBUFFER | (LL_IS_SETTLED_CFG(cfg) ? LL_CFG_BYTES : 0u))) ? base + L.o_fb : (uint8_t *)0;
 
-    const uint64_t px = (uint64_t)G.W * (G.settled ? G.rows : G.H);
-    for (uint64_t i = 0; i < px * 4u; i++) G.obs[i] = LL_VACUUM_WORD;
-    if (!G.settled) {
+    const uint64_t px = (uint64_t)G.W * (LL_IS_SETTLED ? G.rows : G.H);
+    if (LL_IS_SETTLED) {                                        /* no observer has a sample yet, and the seal of that is zero. a row is touched when it is first written */
+        G.row_count = (uint32_t *)(void *)(base + L.o_count); G.row_sum = (uint32_t (*)[4])(void *)(base + L.o_sum); G.row_span = (uint32_t (*)[2])(void *)(base + L.o_span); G.row_stale = base + L.o_stale; G.row_set = base + L.o_set;
+        ll_zero(G.row_count, (uint64_t)G.rows * 4u); ll_zero(G.row_sum, (uint64_t)G.rows * 16u); ll_zero(G.row_span, (uint64_t)G.rows * 8u); ll_zero(G.row_stale, G.rows); ll_zero(G.row_set, G.rows);
+    } else for (uint64_t i = 0; i < px * 4u; i++) G.obs[i] = LL_VACUUM_WORD;
+    if (!LL_IS_SETTLED) {
     ll_zero(G.cause, px);
     for (uint64_t i = 0; i < (uint64_t)G.n_cells * 8u; i++) G.cells[i] = LL_VACUUM_WORD;
     for (uint32_t l = 0; l <= G.Lu; l++) {
@@ -3343,20 +3433,20 @@ LL_API int32_t ll_init(void *arena, uint64_t arena_bytes, const LlConfig *cfg) {
     for (int k = 0; k < 3; k++) ll_zero(G.xb_tab[k], (uint64_t)G.xb_tab_n[k] * 4u);
     ll_fl_reset();
     } else g_n_stale = 0u;
-    if (G.fb) ll_zero(G.fb, px * 4u);
+    if (G.fb && !LL_IS_SETTLED) ll_zero(G.fb, px * 4u);
 
     uint64_t master[2] = { cfg->seal_key[0], cfg->seal_key[1] };
     if ((master[0] | master[1]) == 0u) { master[0] = UINT64_C(0x51A701239E3779B9); master[1] = UINT64_C(0x6C69716C69676874); }
     uint8_t sk[16];
     ll_subkey(master, UINT64_C(0x53424F4C4C), sk); G.key_obs[0] = ll_load64(sk); G.key_obs[1] = ll_load64(sk + 8);
-    if (G.settled) ll_settled_keys(base + L.o_kx, base + L.o_ky);
+    if (LL_IS_SETTLED) ll_settled_keys(base + L.o_kx, base + L.o_ky);
     ll_subkey(master, UINT64_C(0x4C45434C4C), sk); G.key_cell[0] = ll_load64(sk); G.key_cell[1] = ll_load64(sk + 8);
     ll_subkey(master, UINT64_C(0x54414C504C4C), sk); G.key_plate[0] = ll_load64(sk); G.key_plate[1] = ll_load64(sk + 8);
     ll_subkey(master, UINT64_C(0x5244484C4C), G.key_hdr);
     ll_subkey(master, UINT64_C(0x4D52464C4C), G.key_frame);
 
     G.vis[0] = 0u; G.vis[1] = 0u; G.vis[2] = G.W; G.vis[3] = G.H;
-    ll_scene_defaults();
+    if (!LL_IS_SETTLED) ll_scene_defaults();
     G.ready = 1;
 
     ll_sums_recompute(&G.sum_obs, &G.sum_cell, &G.sum_plate);
@@ -3383,13 +3473,13 @@ LL_API int32_t ll_init(void *arena, uint64_t arena_bytes, const LlConfig *cfg) {
 
     G.st.observers = px;
     G.st.n3a[0] = px;
-    G.st.bytes_observers = px * 16u;
+    G.st.bytes_observers = px * (LL_IS_SETTLED ? 4u : 16u);
     G.st.bytes_cells = (uint64_t)G.n_cells * 32u;
     G.st.bytes_plate = (uint64_t)G.T * 16u;
     G.st.bytes_accumulators = (uint64_t)G.n_fine * sizeof(LlAcc) + (uint64_t)G.T * sizeof(LlPlateAcc);
     G.st.bytes_entities = (uint64_t)L.max_ent * sizeof(LlEntity);
     G.st.bytes_ring = L.ring_cap;
-    if (!G.settled) G.st.bytes_work = px + px * 8u + (uint64_t)G.n_cells * 13u + (uint64_t)G.T * 5u + (uint64_t)G.n_tiles * 5u
+    if (!LL_IS_SETTLED) G.st.bytes_work = px + px * 8u + (uint64_t)G.n_cells * 13u + (uint64_t)G.T * 5u + (uint64_t)G.n_tiles * 5u
                     + (uint64_t)G.U * G.V * 6u + 8192u + (uint64_t)L.xb_total * 4u + (uint64_t)L.fl_cap * 8u;
     G.st.bytes_framebuffer = G.fb ? px * 4u : 0u;
     G.st.bytes_arena = L.total;

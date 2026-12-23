@@ -21,15 +21,27 @@ enum {
      * near the lips that is in 1/32,768; the shortest and the longest draw, parcels a date while it draws, dates the puff
      * takes from the lips to the wall of the chamber */
     SMOKE_PIVOT = 26, SMOKE_RETURN = 42, SMOKE_SWING = 22, SMOKE_LINGER = 78, SMOKE_HOLD = 21600, SMOKE_DRAW_LEAST = 14, SMOKE_DRAW_MOST = 200, SMOKE_DRAW = 48, SMOKE_WAY = 34, SMOKE_SLOWS = 38,
-    SMOKE_PULLS = 256, SMOKE_FALLS = 192, SMOKE_FLAKES = 1536
+    SMOKE_PULLS = 256
 };
 #define SMOKE_COOL_Q32 UINT64_C(8497424)                 /* 1 - 2^(-1/350) in 1/2^32: heat halves every 350 dates */
 
+/* ── the ash that has left the rod ─────────────────────────────────────────────────────────────── */
+
+enum { ASH_ONE = 256, ASH_BODIES = 1152, ASH_FALLS = 126, ASH_AWAKE = 128, SMOKE_LUMP = 1320, SMOKE_LUMP_FROM = SMOKE_END - 1320, SMOKE_LUMPS = ((SMOKE_TIP - SMOKE_LUMP_FROM) / SMOKE_LUMP + 1) * 4 };
+typedef struct { int32_t x[3][3], v[3][3]; int64_t heat[3][3]; uint16_t met[4]; } AshBody;     /* three grains: where, how fast, what friction has taken, and the step each first struck; 152 bytes */
+typedef struct { int64_t date; int32_t top, pad; } AshFall;                     /* the date it broke and where the ash had ended */
+typedef struct {
+    int32_t top, falls;                                  /* where the ash ends along the rod, and how often it has broken */
+    AshFall fall[ASH_FALLS];
+    int32_t fell[ASH_BODIES];                            /* the date each body left the rod, -1 while it is on it */
+    AshBody body[ASH_BODIES];
+} SmokeAsh;
 typedef struct {
     int64_t  date;
     uint64_t seed[2];
     uint64_t pad;
     uint64_t film[2][SMOKE_REGISTERS][512];              /* 512 registers of 4,096 bytes */
+    SmokeAsh ash;
 } SmokeWorld;
 
 /* ── what the hands have made of it: functions of the inputs and the date ──────────────────────── */
@@ -42,23 +54,11 @@ typedef struct {
     int32_t lips[3], wall[3], d[3], e1[3], e2[3];        /* the way of the puff, its direction and its ring, 1/16384 */
 } SmokePull;
 typedef struct { int32_t t, n, rate, pull; } SmokeRate;  /* from date t it burns `rate` parcels a date, into the chamber or into pull */
-typedef struct {                                         /* ash that leaves it at a date */
-    int32_t t, kind, from, gone, first, flakes;          /* the paper burnt when what is left began, how much went, and its flakes */
-    float push[3];                                       /* places a date */
-} SmokeFall;
-typedef struct {                                         /* one flake: thrown, slowed by the air, then on the table */
-    float p[3], v[3], drag, land;                        /* where it starts, how fast, the dates its motion lasts in air, the dates until it meets the table */
-    float off[3], turn, rest[3];                         /* its place in the piece it falls with, how that piece tumbles, and where it comes to rest */
-    float sway, size, heat;
-    int32_t t;
-} SmokeFlake;
 typedef struct {
     uint32_t age;                                        /* the inputs it was made from */
-    int32_t pulls, rates, falls, flakes;
+    int32_t pulls, rates;
     SmokePull pull[SMOKE_PULLS];
     SmokeRate rate[5 * SMOKE_PULLS + 2];
-    SmokeFall fall[SMOKE_FALLS];
-    SmokeFlake flake[SMOKE_FLAKES];
 } SmokePlan;
 typedef struct {
     int32_t foot[3], axis[3], ex[3], ey[3], tip[3];      /* places; directions in 1/16384 */
@@ -74,11 +74,14 @@ void     smoke_pose(const SmokePlan *p, int64_t t, SmokePose *o);
 void     smoke_birth(const SmokePlan *p, uint64_t seed, int32_t i, int32_t pull, const SmokePose *o, int64_t t, int32_t at[3], int32_t spin[3]);
 float    smoke_lump(const SmokePlan *p, uint64_t seed, int32_t i, int32_t born);   /* how thick the breath is about parcel i, from 0 to 1 */
 int32_t  smoke_stirred(int64_t t, int32_t out[5]);       /* a finger in the smoke: place and speed on the camera's plane, and the plane */
-int32_t  smoke_ash(const SmokePlan *p, int64_t t, int32_t *salt);        /* paper burnt when the ash that stands at date t began */
-int32_t  smoke_flakes(const SmokePlan *p, int64_t t, float (*at)[4], int32_t most);   /* the flakes in the air or on the table: place, and size plus heat */
 int32_t  smoke_pulling(const SmokePlan *p, int64_t t);   /* the pull that holds it at date t, or -1 */
 int32_t  smoke_near(const SmokePlan *p, int32_t pull, int64_t t);    /* how near the lips it is held then, in 1/32,768 */
 int32_t  smoke_lungs(const SmokePlan *p, int64_t t);     /* parcels in the lungs */
+void     smoke_lean(const SmokePlan *p, const SmokeAsh *a, int64_t t, int32_t out[3]);     /* how far the end of the ash leans out, in places */
+void     smoke_ash_new(SmokeAsh *a);
+typedef struct { uint32_t pose; int32_t salt, room; int64_t at; float of[12]; } SmokeKept;      /* what the last sight said of the room and of the coal */
+SmokeKept *smoke_kept(const void *scratch);
+int32_t  smoke_lost(const void *scratch);                                 /* grains of ash that did not come back as they left */
 
 /* ── the law ───────────────────────────────────────────────────────────────────────────────────── */
 

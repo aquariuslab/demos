@@ -44,9 +44,9 @@ int cavity_see(const CavityLens *l, const float p[3], float at[3]) {
     return 1;
 }
 
-/* ── the hands on it ───────────────────────────────────────────────────────────────────────────── */
+/* ── the points on it ──────────────────────────────────────────────────────────────────────────── */
 
-static struct { float last[3], turn[2]; int32_t hands, home; } G;                             /* where the hands were, the speed it is turned at */
+static struct { float turn[2], rest[3]; int32_t owed[6], home, held; } G;                        /* the speed it is turned at; what a word could not hold of the way it was carried; what a finger gave and is still to be shown */
 static int32_t clampi(int32_t v, int32_t a, int32_t b) { return v < a ? a : v > b ? b : v; }
 static void hold(int32_t view[CAVITY_VIEW]) {
     const CavityHome *m = &law_home;
@@ -56,34 +56,26 @@ static void hold(int32_t view[CAVITY_VIEW]) {
     for (int i = 0; i < 2; i++) view[3 + i] = clampi(view[3 + i], -m->roam, m->roam);
     view[5] = clampi(view[5], -m->roam, m->roam);
 }
-/* one finger turns it, two bring it closer and carry it. ms is the time since it was last asked. returns whether it moves. */
-int cavity_lens_hands(int32_t view[CAVITY_VIEW], int32_t w, int32_t h, const int32_t open[2], int32_t dpr16, const float (*at)[2], int32_t hands, float ms) {
-    const float css = 16.f / (float)dpr16;
-    float x = 0.f, y = 0.f, apart = 0.f;
+/* how far two places are apart, in 1/65,536 of an octave: a potential like any other, so a pinch gives the difference of its ends */
+static int32_t octaves(int64_t x, int64_t y) { const uint32_t r = sp_root((uint64_t)(x * x + y * y)) >> 2; return (int32_t)(dial_log2(r > 1u ? r : 1u) * 65536.); }
+/* one point turns it, two bring it closer and carry it, and each gives exactly what it has gone. ms is the time since it was
+ * last asked. returns whether it moves. */
+int cavity_lens_hands(int32_t view[CAVITY_VIEW], int32_t w, int32_t h, const int32_t open[2], int32_t dpr16, const SpPlane *touch, const int32_t point[2], int32_t hands, float ms) {
     int moved = 0;
-    for (int32_t i = 0; i < hands && i < 2; i++) { x += at[i][0]; y += at[i][1]; }
-    if (hands >= 2) { const float dx = at[1][0] - at[0][0], dy = at[1][1] - at[0][1]; x *= 0.5f; y *= 0.5f; apart = __builtin_sqrtf(dx * dx + dy * dy); }
-    const float keep = ms > 0.f ? f4_exp2n(f4_set(ms > 900.f ? -6.f : -ms / 150.f))[0] : 1.f;
-    if (hands && G.hands == (hands >= 2 ? 2 : 1)) {
-        const float dx = (x - G.last[0]) * css, dy = (y - G.last[1]) * css;
+    const float keep = ms > 0.f ? f4_exp2n(f4_set(ms > 900.f ? -6.f : -ms / 150.f))[0] : 1.f, in = 1.f - keep > 0.20f ? 1.f - keep : 0.20f, part = ms > 0.f ? 1.f - f4_exp2n(f4_set(ms > 90.f ? -10.f : -ms / 9.f))[0] : 0.f;
+    if (hands == 1) {
+        for (int i = 0; i < 2; i++) G.owed[i] += (int32_t)sp_give(touch, (uint32_t)point[0], (uint32_t)i, 82 * 16, (int64_t)dpr16 * SP_PX);
+        if (G.held != 1) G.turn[0] = G.turn[1] = 0.f;
         G.home = 0;
-        if (hands == 1) {
-            const float a = dx * 82.f, b = dy * 82.f;
-            view[0] += (int32_t)a; view[1] += (int32_t)b;                                             /* what it is turned by goes with the finger */
-            G.last[0] += (float)(int32_t)a / 82.f / css; G.last[1] += (float)(int32_t)b / 82.f / css;   /* what a word cannot hold waits for the next */
-            if (ms > 0.f) { const float in = 1.f - keep; G.turn[0] += (a / ms - G.turn[0]) * (in > 0.35f ? in : 0.35f); G.turn[1] += (b / ms - G.turn[1]) * (in > 0.35f ? in : 0.35f); }
-            moved = dx != 0.f || dy != 0.f;
-        } else {
-            CavityLens l;
-            cavity_lens(&l, w, h, open, view);
-            const float k = l.dist / l.F, mx = (x - G.last[0]) * k, my = (y - G.last[1]) * k;
-            for (int i = 0; i < 3; i++) view[3 + i] -= (int32_t)((l.right[i] * mx - l.up[i] * my) * 65536.f);
-            if (apart > 8.f && G.last[2] > 8.f) { float r = apart / G.last[2]; int32_t e = 0; while (r > 1.0007f && e < 65536) { r *= 0.99932329f; e += 64; } while (r < 0.9993f && e > -65536) { r *= 1.00067717f; e -= 64; } view[2] += e; }
-            G.last[0] = x; G.last[1] = y; G.last[2] = apart; G.turn[0] = G.turn[1] = 0.f;
-            moved = 1;
-        }
-    } else if (hands) { G.last[0] = x; G.last[1] = y; G.last[2] = apart; if (hands == 1 && G.hands == 0) G.turn[0] = G.turn[1] = 0.f; }
-    else if (G.home) {
+    } else if (hands >= 2) {
+        int64_t q[8]; CavityLens l;
+        sp_pair(touch, (uint32_t)point[0], (uint32_t)point[1], q);
+        cavity_lens(&l, w, h, open, view);
+        const float k = l.dist / l.F * (1.f / (2 * SP_PX)), mx = (float)(q[0] - q[4]) * k, my = (float)(q[1] - q[5]) * k;
+        for (int i = 0; i < 3; i++) { const float go = (l.right[i] * mx - l.up[i] * my) * 65536.f + G.rest[i]; const int32_t whole = (int32_t)go; G.owed[3 + i] -= whole; G.rest[i] = go - (float)whole; }
+        G.owed[2] += octaves(q[2], q[3]) - octaves(q[6], q[7]);
+        G.turn[0] = G.turn[1] = 0.f; G.home = 0;
+    } else if (G.home) {
         int32_t left = 0;
         for (int i = 0; i < 6; i++) { view[i] = (int32_t)((float)view[i] * keep * keep); left |= view[i]; }
         G.home = left != 0; moved = 1;
@@ -93,9 +85,16 @@ int cavity_lens_hands(int32_t view[CAVITY_VIEW], int32_t w, int32_t h, const int
         if (G.turn[0] * G.turn[0] + G.turn[1] * G.turn[1] < 0.25f) G.turn[0] = G.turn[1] = 0.f;
         moved = 1;
     }
-    G.hands = hands >= 2 ? 2 : hands;
+    /* a finger is told of sixty times a second and the screen may ask twice as often, so what it gave is shown over the next
+     * hundredth of a second: all of it, and every frame its part. what is near the lens goes with the finger */
+    for (int i = 0; i < 6; i++) {
+        const int32_t o = G.owed[i], g = o < 24 && o > -24 ? o : (int32_t)((float)o * part);
+        view[i] += g; G.owed[i] = o - g; moved |= g != 0;
+        if (i < 2 && hands == 1 && ms > 0.f) G.turn[i] += ((float)g / ms - G.turn[i]) * in;
+    }
+    G.held = hands;
     hold(view);
     return moved;
 }
-void cavity_lens_home(void) { G.home = 1; G.turn[0] = G.turn[1] = 0.f; }
+void cavity_lens_home(void) { G.home = 1; G.turn[0] = G.turn[1] = 0.f; __builtin_memset(G.owed, 0, sizeof G.owed); }
 void cavity_lens_near(int32_t view[CAVITY_VIEW], int32_t by) { view[2] += by; G.home = 0; hold(view); }

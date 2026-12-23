@@ -1,7 +1,6 @@
 /* smoke_hand.c: what the hands have made of the cigarette by a date.
  *
- * where it is held, how it leans, what it has burnt, which parcels the lungs hold, how they come back out and where the
- * ash lies. all of it is a function of the inputs and the date. nothing here is stored in the world, so nothing here has
+ * where it is held, how it leans, what it has burnt, which parcels the lungs hold and how they come back out. all of it is a function of the inputs and the date. nothing here is stored in the world, so nothing here has
  * to be undone: a date earlier is the same function one date earlier. integers wherever the law reads it. */
 #include "cavity.h"
 #include "smoke.h"
@@ -193,12 +192,10 @@ static void lips(SmokePull *u, uint64_t word) {
     u->e2[2] = (int32_t)(((int64_t)u->d[0] * u->e1[1] - (int64_t)u->d[1] * u->e1[0]) / Q);
 }
 
-static void ash(SmokePlan *p, uint64_t seed);
-
 void smoke_plan(SmokePlan *p, uint64_t seed) {
     const CavityInput *l;
     const int32_t n = inputs_of(2, &l);
-    p->age = inputs_age(); p->pulls = 0; p->rates = 0; p->falls = 0; p->flakes = 0;
+    p->age = inputs_age(); p->pulls = 0; p->rates = 0;
     burn_from(p, 0, SMOKE_PER_DATE, -1);
     for (int32_t i = 0; i < n && p->pulls < SMOKE_PULLS; i++) {
         if (l[i].kind != PULL || l[i].date < 0 || l[i].date > SMOKE_BURN) continue;
@@ -232,7 +229,7 @@ void smoke_plan(SmokePlan *p, uint64_t seed) {
         u->count = p->rate[p->rates - 1].n - u->first;
         burn_from(p, u->land, SMOKE_PER_DATE, -1);
     }
-    ash(p, seed);
+    (void)seed;
 }
 void smoke_dates(const SmokePlan *p, int32_t *born, int32_t *out) {
     for (int32_t k = 0; k < p->rates; k++) {
@@ -323,173 +320,4 @@ float smoke_lump(const SmokePlan *p, uint64_t seed, int32_t i, int32_t born) {
     const int32_t v = (torn(salt, COS(a) / 50, smoke_sin(a) / 50, when * 60 / 256) * 3 + torn(salt + 1u, COS(a) / 22, smoke_sin(a) / 22, when * 130 / 256) * 2) / 5;
     const float big = (float)clampi((u->span - 24) * 32768 / 44, 0, 32768) * (1.f / 32768.f), f = 0.44f + big * (float)v * (1.35f / 16384.f);
     return f < 0.f ? 0.f : f > 0.98f ? 0.98f : f;
-}
-
-/* ── the ash ───────────────────────────────────────────────────────────────────────────────────── */
-
-#define FALLS_AT 430.f                                   /* places a date a date */
-enum { TAPPED = 1, BROKEN = 2, PEELED = 3 };
-FN float chance(uint32_t *h) { *h = *h * UINT32_C(1664525) + UINT32_C(1013904223); return (float)(*h >> 8) * (1.f / 16777216.f); }
-FN float fade(float x) {                                 /* e^-x, x >= 0: (1 - x/64 + x^2/8192)^64 */
-    if (x > 24.f) return 0.f;
-    float q = 1.f - x * (1.f / 64.f) + x * x * (1.f / 8192.f);
-    for (int k = 0; k < 6; k++) q *= q;
-    return q;
-}
-FN int32_t length_burnt(const SmokePlan *p, int64_t t) { return (int32_t)((int64_t)(SMOKE_TIP - SMOKE_END) * smoke_burnt(p, t) / SMOKE_N); }
-/* a flake thrown at v is slowed by the air over `drag` dates and falls at last at a steady pace: both in one closed form */
-FN void flown(const SmokeFlake *f, float s, float at[3]) {
-    const float q = f->drag * (1.f - fade(s / f->drag)), steady = -FALLS_AT * f->drag;
-    at[0] = f->p[0] + f->v[0] * q; at[1] = f->p[1] + f->v[1] * q; at[2] = f->p[2] + steady * s + (f->v[2] - steady) * q;
-}
-/* where in its tumbling piece a flake is: the piece turns over about a level line across its way */
-FN void tumbled(const SmokeFlake *f, float s, float o[3]) {
-    const int32_t a = (int32_t)(f->turn * s);
-    const float c = (float)COS(a) * (1.f / Q), n = (float)smoke_sin(a) * (1.f / Q), len = __builtin_sqrtf(f->v[0] * f->v[0] + f->v[1] * f->v[1]) + 1e-3f, hx = f->v[0] / len, hy = f->v[1] / len;
-    const float along = f->off[0] * hx + f->off[1] * hy, side = f->off[1] * hx - f->off[0] * hy, x = along * c + f->off[2] * n, z = f->off[2] * c - along * n;
-    o[0] = x * hx - side * hy; o[1] = x * hy + side * hx; o[2] = z;
-}
-
-/* the flakes of one fall. what comes off whole tumbles whole and breaks where it lands; the rest is torn away by the air. */
-static void crumble(SmokePlan *p, SmokeFall *e, uint64_t seed) {
-    SmokePose o;
-    smoke_pose(p, e->t, &o);
-    uint32_t h = (uint32_t)mix64(seed ^ (uint64_t)(uint32_t)e->t * 40503u);
-    const float R = (float)SMOKE_RADIUS, tall = (float)e->gone, ax[3] = { (float)o.axis[0] / Q, (float)o.axis[1] / Q, (float)o.axis[2] / Q };
-    const float ex[3] = { (float)o.ex[0] / Q, (float)o.ex[1] / Q, (float)o.ex[2] / Q }, ey[3] = { (float)o.ey[0] / Q, (float)o.ey[1] / Q, (float)o.ey[2] / Q };
-    const float low = (float)(length_burnt(p, e->t) - e->gone) * 0.f;
-    const int32_t whole = e->kind == PEELED ? 0 : (int32_t)(e->flakes * 0.62f), sparks = e->kind == TAPPED ? 5 : 0;
-    float mid[3]; for (int c = 0; c < 3; c++) mid[c] = (float)o.tip[c] + ax[c] * (0.5f * tall + low);
-    const float yaw = chance(&h) * 6.f, spin = (chance(&h) - 0.5f) * 5200.f + (chance(&h) > 0.5f ? 1500.f : -1500.f);
-    (void)yaw;
-    for (int32_t i = 0; i < e->flakes; i++) {
-        SmokeFlake *f = &p->flake[e->first + i];
-        const float u = chance(&h), a = chance(&h) * 65536.f, r = __builtin_sqrtf(chance(&h)), k = chance(&h), g = chance(&h), b = chance(&h) * 65536.f;
-        const float ca = (float)COS((int32_t)a) / Q, sa = (float)smoke_sin((int32_t)a) / Q, cb = (float)COS((int32_t)b) / Q, sb = (float)smoke_sin((int32_t)b) / Q;
-        f->t = e->t; f->heat = 0.f; f->sway = 0.f; f->turn = 0.f;
-        const float s = (u - 0.5f) * tall, rad = r * R * 0.62f;
-        for (int c = 0; c < 3; c++) { f->off[c] = ax[c] * s + (ex[c] * ca + ey[c] * sa) * rad; f->v[c] = e->push[c]; f->p[c] = mid[c]; }
-        if (i < whole) {
-            f->size = R * (0.12f + 0.32f * k * k * k); f->drag = 70.f; f->turn = spin;
-        } else {
-            const int hot = i >= e->flakes - sparks;
-            for (int c = 0; c < 3; c++) { f->p[c] = mid[c] + f->off[c] * (hot ? 0.3f : 1.f); f->off[c] = 0.f; }
-            if (hot) for (int c = 0; c < 3; c++) f->p[c] = (float)o.tip[c] + ax[c] * R * 0.2f + (ex[c] * ca + ey[c] * sa) * R * 0.9f;
-            f->size = R * (hot ? 0.035f + 0.03f * k : 0.035f + 0.12f * k * k * k);
-            f->drag = hot ? 5.f + 9.f * k : 0.7f + 9.f * k * k * k; f->heat = hot ? 0.98f : 0.f;
-            f->v[0] = f->v[0] * (0.5f + 0.9f * g) + ca * (hot ? 560.f : 190.f) * (0.3f + g); f->v[1] = f->v[1] * (0.5f + 0.9f * g) + sa * (hot ? 560.f : 190.f) * (0.3f + g); f->v[2] += (hot ? 520.f : 160.f) * g;
-            f->sway = hot ? 0.f : 1500.f * (1.f - k * k * k);
-        }
-        /* when its middle meets the table: newton from the fall in no air */
-        const float z0 = f->p[2] - (i < whole ? R * 0.9f : f->size), steady = -FALLS_AT * f->drag;
-        float t = (f->v[2] + __builtin_sqrtf(f->v[2] * f->v[2] + 2.f * FALLS_AT * (z0 > 0.f ? z0 : 0.f))) / FALLS_AT;
-        if (z0 / (FALLS_AT * f->drag) > t) t = z0 / (FALLS_AT * f->drag) + f->drag;
-        for (int q = 0; q < 12; q++) { const float w = fade(t / f->drag), z = z0 + steady * t + (f->v[2] - steady) * f->drag * (1.f - w), v = steady + (f->v[2] - steady) * w; t -= z / (v < -1.f ? v : -1.f); if (t < 0.5f) t = 0.5f; }
-        f->land = t;
-        float at[3];
-        flown(f, t, at);
-        const float w = fade(t / f->drag), run = i < whole ? 3.2f : 1.5f, far_ = i < whole ? R * (0.35f + 2.1f * r * r) : R * 0.15f;
-        f->rest[0] = at[0] + f->v[0] * w * run + cb * far_ + f->off[0] * 0.4f; f->rest[1] = at[1] + f->v[1] * w * run + sb * far_ + f->off[1] * 0.4f;
-        f->rest[2] = f->size * 0.72f + (i < whole ? R * 0.30f * (1.f - r) * k : 0.f);
-        /* nothing comes to rest inside the paper */
-        if (o.foot[2] < SMOKE_RADIUS) { const float dx = f->rest[0] - (float)o.foot[0], dy = f->rest[1] - (float)o.foot[1], d = __builtin_sqrtf(dx * dx + dy * dy) + 1.f, least = R + f->size; if (d < least) { f->rest[0] += dx / d * (least - d); f->rest[1] += dy / d * (least - d); } }
-    }
-}
-
-int32_t smoke_ash(const SmokePlan *p, int64_t t, int32_t *salt) {
-    int32_t from = 0; *salt = 0;
-    for (int32_t i = 0; i < p->falls && p->fall[i].t < t; i++) { from = p->fall[i].from; *salt += p->fall[i].kind != PEELED; }
-    return from;
-}
-int32_t smoke_flakes(const SmokePlan *p, int64_t t, float (*out)[4], int32_t most) {
-    int32_t n = 0;
-    for (int32_t i = 0; i < p->flakes && n < most; i++) {
-        const SmokeFlake *f = &p->flake[i];
-        const float s = (float)(t - f->t);
-        if (s <= 0.f) continue;
-        float at[3], o[3];
-        if (s < f->land) {
-            flown(f, s, at); tumbled(f, s, o);
-            const float sway = f->sway * (1.f - fade(s / 9.f)) * (at[2] < 6000.f ? at[2] / 6000.f : 1.f);
-            const int32_t a = (int32_t)(s * 2600.f) + (i << 9);
-            for (int c = 0; c < 3; c++) at[c] += o[c];
-            at[0] += sway * (float)smoke_sin(a) / Q; at[1] += sway * (float)smoke_sin(a * 5 / 7 + 9000) / Q;
-            if (at[2] < f->size) at[2] = f->size;
-        } else {
-            const float q = s - f->land, e = 1.f - fade(q / 3.4f);
-            flown(f, f->land, at); tumbled(f, f->land, o);
-            for (int c = 0; c < 2; c++) at[c] = at[c] + o[c] + (f->rest[c] - at[c] - o[c]) * e;
-            const float z = at[2] + o[2] - 0.5f * FALLS_AT * q * q, hop = f->size > 300.f && q < 9.f ? 260.f * q * (9.f - q) / 20.f * (float)((i * 37) & 15) / 15.f : 0.f;
-            at[2] = (z > f->rest[2] ? z : f->rest[2]) + hop;
-        }
-        const float hot = f->heat > 0.f ? f->heat * fade(s / 26.f) : 0.f;
-        out[n][0] = at[0] * (1.f / 65536.f); out[n][1] = at[1] * (1.f / 65536.f); out[n][2] = at[2] * (1.f / 65536.f); out[n][3] = (float)(int32_t)f->size + (hot > 0.98f ? 0.98f : hot);
-        n++;
-    }
-    return n;
-}
-
-static SmokeFall *fall_at(SmokePlan *p, int32_t t, int32_t kind, int32_t from, int32_t keep, float x, float y, float z) {
-    if (p->falls == SMOKE_FALLS) return (SmokeFall *)0;
-    SmokeFall *e = &p->fall[p->falls++];
-    const int32_t b = length_burnt(p, t);
-    e->t = t; e->kind = kind; e->from = b - keep > from ? b - keep : from; e->gone = e->from - from; e->push[0] = x; e->push[1] = y; e->push[2] = z; e->first = 0; e->flakes = 0;
-    return e;
-}
-/* when ash leaves it: under its own weight when it has grown too long, when the hand turns short and the ash goes on as it
- * went, when the air tears at it, and when it is tapped */
-static void ash(SmokePlan *p, uint64_t seed) {
-    const CavityInput *tap, *way;
-    const int32_t taps = inputs_of(3, &tap), ways = inputs_of(0, &way);
-    int32_t i = 0, j = 0, from = 0, now_ = 0, peeled = -100;
-    p->falls = 0; p->flakes = 0;
-    while (p->falls < SMOKE_FALLS) {
-        const uint64_t h = mix64(seed ^ (uint64_t)(uint32_t)p->falls * 977u);
-        const int32_t most = 7200 + (int32_t)(h % 2600u);
-        /* the date its own weight takes it */
-        int32_t own = INT32_MAX;
-        if (length_burnt(p, 2 * SMOKE_BURN) - from > most) { int32_t lo = now_, hi = 2 * SMOKE_BURN; while (hi - lo > 1) { const int32_t m = lo + (hi - lo) / 2; if (length_burnt(p, m) - from > most) hi = m; else lo = m; } own = hi; }
-        while (i < taps && (tap[i].kind != TAP || tap[i].date < 0)) i++;
-        while (j < ways && way[j].kind != CARRY) j++;
-        const int64_t ti = i < taps ? tap[i].date : INT64_MAX, tj = j < ways ? way[j].date : INT64_MAX;
-        if (own == INT32_MAX && i >= taps && j >= ways) break;
-        if (own <= ti && own <= tj) {
-            const int32_t a = (int32_t)(h >> 20 & 65535u);
-            fall_at(p, own, BROKEN, from, 420, (float)COS(a) * (290.f / Q), (float)smoke_sin(a) * (290.f / Q), 0.f);
-            from = p->fall[p->falls - 1].from; now_ = own;
-        } else if (ti <= tj) {
-            const int32_t t = (int32_t)ti, yaw = (int32_t)(tap[i].word & 65535u), side = h & 1u ? 1 : -1;
-            i++;
-            if (t < now_ || t > 2 * SMOKE_BURN) continue;
-            const float v = 430.f + (float)(h >> 8 & 127u);
-            fall_at(p, t, TAPPED, from, 260, (float)(side * COS(yaw)) * (v / Q) + (float)smoke_sin(yaw) * (-120.f / Q), (float)(-side * smoke_sin(yaw)) * (v / Q) + (float)COS(yaw) * (-120.f / Q), 90.f);
-            from = p->fall[p->falls - 1].from; now_ = t;
-        } else {
-            const int32_t t = (int32_t)tj, k = j++;
-            if (t < now_ || t < 0 || k < 1 || t > 2 * SMOKE_BURN) continue;
-            int32_t a[3], b[3], c[3];
-            place_of(way[k].word, a); place_of(way[k - 1].word, b);
-            const int32_t d1 = (int32_t)(way[k].date - way[k - 1].date);
-            int32_t d0 = 1; c[0] = b[0]; c[1] = b[1]; c[2] = b[2];
-            if (way[k - 1].kind == CARRY && k > 1) { place_of(way[k - 2].word, c); d0 = (int32_t)(way[k - 1].date - way[k - 2].date); }
-            if (d1 < 1 || d1 > 12 || d0 < 1) continue;
-            float was[3], is[3], turn = 0.f, fast = 0.f;
-            for (int q = 0; q < 3; q++) { is[q] = (float)(a[q] - b[q]) / (float)d1; was[q] = (float)(b[q] - c[q]) / (float)d0; turn += (is[q] - was[q]) * (is[q] - was[q]); fast += is[q] * is[q]; }
-            turn = __builtin_sqrtf(turn); fast = __builtin_sqrtf(fast);
-            const float tall = (float)(length_burnt(p, t) - from);
-            if (tall > 700.f && turn * (tall + 900.f) > 4.6e6f * (0.8f + 0.4f * (float)(h >> 40 & 255u) / 255.f)) { fall_at(p, t, BROKEN, from, 300, was[0], was[1], was[2] * 0.6f); from = p->fall[p->falls - 1].from; now_ = t; }
-            else if (tall > 500.f && fast > 900.f && t - peeled > 11) { fall_at(p, t, PEELED, from, (int32_t)tall - 90, is[0] * 0.5f, is[1] * 0.5f, is[2] * 0.4f); from = p->fall[p->falls - 1].from; now_ = t; peeled = t; }
-        }
-    }
-    /* the newest falls keep their flakes */
-    int32_t n = 0, e = p->falls;
-    while (e > 0) {
-        SmokeFall *f = &p->fall[e - 1];
-        const int32_t many = f->kind == PEELED ? 3 : clampi(16 + f->gone / 62, 16, 120) + (f->kind == TAPPED ? 5 : 0);
-        if (n + many > SMOKE_FLAKES) break;
-        n += many; f->flakes = many; e--;
-    }
-    n = 0;
-    for (; e < p->falls; e++) { p->fall[e].first = n; crumble(p, &p->fall[e], seed); n += p->fall[e].flakes; }
-    p->flakes = n;
 }

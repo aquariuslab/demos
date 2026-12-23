@@ -5,6 +5,7 @@
 #include "cavity.h"
 #include "smoke.h"
 #include "smoke_light.h"
+#include "smoke_roll.h"
 #include "cavity_vec.h"
 
 const uint32_t law_origin = 6;
@@ -13,7 +14,7 @@ const int64_t  law_turns[2] = { -120, SMOKE_BURN + 900 };
 const int64_t  law_life = SMOKE_LIFE;
 const uint64_t law_seed[2] = { UINT64_C(0x51A701239E3779B9), 1 };
 /* it arrives looking down by six degrees, from a little over three widths away, with the table at the foot of the glass */
-const CavityHome law_home = { { 0.5f, 0.5f, 0.84f }, 3.3f, 1.66f, 1.02f, -0.03f, 0.03f, 0, 1150, { -300, 15200 }, { -60000, 180000 }, 46000 };
+const CavityHome law_home = { { 0.5f, 0.5f, 0.60f }, 2.7f, 1.22f, 0.80f, -0.03f, 0.03f, 0, 1150, { -300, 15200 }, { -60000, 180000 }, 46000 };
 
 #define SCRATCH(w) ((void *)((uint8_t *)(w) + ((sizeof(SmokeWorld) + 63u) & ~(size_t)63u)))
 #define UNIT (1.f / 65536.f)
@@ -25,13 +26,15 @@ void     law_run(void *w, int32_t dates) { smoke_run((SmokeWorld *)w, SCRATCH(w)
 static const SmokeWorld *closed(const void *w) { smoke_close((SmokeWorld *)(uintptr_t)w, SCRATCH(w)); return (const SmokeWorld *)w; }    /* whoever asks for its bytes is given them */
 int64_t  law_date(const void *w) { return ((const SmokeWorld *)w)->date; }
 uint32_t law_live(const void *w) { return (uint32_t)smoke_live(SCRATCH(w)); }
-uint64_t law_light_bytes(int32_t w, int32_t h, int32_t lane, int32_t lanes) { return smoke_light_bytes(w, h, lane, lanes, CAVITY_STRIPE); }
-int32_t  law_light_mount(void *m, int32_t w, int32_t h, int32_t lane, int32_t lanes) { return smoke_light_mount(m, w, h, lane, lanes, CAVITY_STRIPE); }
-uint32_t law_light(void *m, const void *a, const void *b, float between, int32_t w, int32_t h, const CavityOrder *o) {
+uint32_t law_touching(const void *m, const void *s) { return smoke_touching(m, (const SmokeSight *)s); }
+uint64_t law_light_bytes(int32_t w, int32_t h, int32_t lanes) { return smoke_light_bytes(w, h, lanes); }
+int32_t  law_light_mount(void *m, int32_t w, int32_t h, int32_t lanes) { return smoke_light_mount(m, w, h, lanes); }
+void     law_light_open(void *m, const void *a, const void *b, float between, int32_t w, int32_t h, const CavityOrder *o) {
     CavityLens l;
     cavity_lens(&l, w, h, o->open, o->view);
-    return smoke_light_frame(m, (const SmokeSight *)a, (const SmokeSight *)b, between, &l);
+    smoke_light_open(m, (const SmokeSight *)a, (const SmokeSight *)b, between, &l);
 }
+uint32_t law_light_band(void *m, int32_t band, int whole) { return smoke_light_band(m, band, whole); }
 uint64_t law_sight_bytes(void) { return sizeof(SmokeSight); }
 int64_t  law_sight_date(const void *s) { return ((const SmokeSight *)s)->date; }
 
@@ -67,30 +70,38 @@ uint32_t law_see(const void *world, void *sight) {
     }
     SmokePose o;
     smoke_pose(p, t, &o);
-    s->date = t; s->n = smoke_burnt(p, t); s->from = smoke_first(p, t); s->flakes = smoke_flakes(p, t, s->flake, SMOKE_FLAKES);
+    static int32_t seen;
+    s->date = t; s->n = smoke_burnt(p, t); s->from = smoke_first(p, t); s->seen = ++seen;
     uint32_t still = 2166136261u;
     for (int c = 0; c < 3; c++) {
-        s->foot[c] = (float)o.foot[c] * UNIT; s->tip[c] = (float)o.tip[c] * UNIT; s->axis[c] = (float)o.axis[c] * (1.f / 16384.f); s->bend[c] = 0.f;
+        s->foot[c] = (float)o.foot[c] * UNIT; s->tip[c] = (float)o.tip[c] * UNIT; s->axis[c] = (float)o.axis[c] * (1.f / 16384.f); s->ex[c] = (float)o.ex[c] * (1.f / 16384.f); s->bend[c] = 0.f;
         still = (still ^ (uint32_t)o.foot[c]) * 16777619u; still = (still ^ (uint32_t)o.axis[c]) * 16777619u;
     }
-    s->still = (int32_t)(still & 0x7fffffffu);
     s->length = (float)(SMOKE_TIP - o.burnt) * UNIT;
-    s->ash = (float)(o.burnt - smoke_ash(p, t, &s->salt)) * 0.97f * UNIT + 0.10f * SMOKE_RADIUS * UNIT;
-    {   /* the ash leans as it was laid, and the way it is thrown */
-        SmokePose u, v;
-        smoke_pose(p, t - 2, &u); smoke_pose(p, t - 4, &v);
-        const float tall = s->ash / (SMOKE_RADIUS * UNIT), droop = 0.017f * tall * tall * SMOKE_RADIUS;
-        const int32_t a = s->salt * 40503 + 9000;
-        float most = 0.f;
-        for (int c = 0; c < 3; c++) {
-            const float thrown = (float)(o.tip[c] - 2 * u.tip[c] + v.tip[c]) * -0.11f * tall;
-            s->bend[c] = thrown + droop * ((float)o.ex[c] * (float)smoke_sin(a) + (float)o.ey[c] * (float)smoke_sin(a + 16384)) * (1.f / (16384.f * 16384.f));
-            most += s->bend[c] * s->bend[c];
+    s->ash = (float)(w->ash.top - (SMOKE_TIP - o.burnt)) * UNIT; s->salt = w->ash.falls;
+    {   /* the ash leans as it was laid, and the way it is thrown; and what has left the rod is where it is */
+        int32_t lean[3]; smoke_lean(p, &w->ash, t, lean);
+        for (int c = 0; c < 3; c++) s->bend[c] = (float)lean[c] * UNIT;
+        const SmokeAsh *a = &w->ash;
+        s->stirred = a->falls ? (int32_t)((t - a->fall[a->falls - 1].date < ASH_AWAKE ? t : a->fall[a->falls - 1].date + ASH_AWAKE) & 0x3fffffff) + 1 : 0;
+        for (int32_t b = 0; b < ASH_BODIES; b++) {
+            SmokeFallen *f = &s->ash_[b];
+            f->age = -1.f;
+            if (a->fell[b] < 0) continue;
+            f->age = (float)(t - a->fell[b]); f->s = (float)(b < ROLL_PIECES ? 1 : 0);
+            for (int g = 0; g < 3; g++) for (int c = 0; c < 3; c++) f->x[g][c] = (float)a->body[b].x[g][c] * (UNIT / ASH_ONE);
         }
-        const float lean = 0.16f * tall * SMOKE_RADIUS, k = most > lean * lean ? lean / __builtin_sqrtf(most) : 1.f;
-        for (int c = 0; c < 3; c++) s->bend[c] *= k * UNIT;
     }
     s->fire = fire_of(p, t, born[SMOKE_N - 1]);
+    {
+        SmokeKept *k = smoke_kept(SCRATCH(w)); float *r = k->of, *c = k->of + 6; const float was = c[5], by = s->fire - was;
+        if (!k->room || k->pose != still) { k->room = 1; k->pose = still; for (int e = 0; e < 3; e++) r[e] = s->tip[e]; r[3] = s->length; r[4] = s->ash; r[5] = s->fire; }
+        if (k->at != t >> 2 || k->salt != s->salt || by * by > 0.0025f * was * was) { k->at = t >> 2; k->salt = s->salt; for (int e = 0; e < 3; e++) c[e] = s->bend[e]; c[3] = s->length; c[4] = s->ash; c[5] = s->fire; }
+        __builtin_memcpy(&s->room, r, sizeof s->room); __builtin_memcpy(&s->coal, c, sizeof s->coal);
+        uint32_t name[2] = { still, 2166136261u };
+        for (int e = 0; e < 12; e++) { uint32_t v; __builtin_memcpy(&v, k->of + e, 4); name[e / 6] = (name[e / 6] ^ v) * 16777619u; }
+        s->still = (int32_t)(name[0] & 0x7fffffffu); s->laid = (int32_t)((name[1] ^ (uint32_t)s->salt) & 0x7fffffffu);
+    }
     s->pull = 0.f; s->lungs = 0.f;
     const int32_t k = smoke_pulling(p, t);
     if (k >= 0) {
@@ -156,7 +167,7 @@ uint32_t law_audit(const void *world) {
         }
         bad += n != SMOKE_SLOTS || head[1] != (UINT32_C(0x3f800000) | SMOKE_SLOTS) || head[2] != (UINT32_C(0x3f800000) ^ fb) || head[3] != (UINT32_C(0x3f800000) ^ fo);
     }
-    return bad;
+    return bad + (uint32_t)smoke_lost(SCRATCH(world));                                          /* and every grain of ash that is back on the rod came back as it left */
 }
 /* the chamber in 8, 64, 512 or 4,096 cells: how many parcels each holds, of those that move and came between two dates */
 void law_labels(const void *world, uint32_t labels_log2, int64_t after, int64_t before, uint32_t *counts) {

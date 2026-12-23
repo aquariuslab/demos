@@ -4,6 +4,8 @@
  *   meter visit SEED N [F]  a random visit of N acts: hands on everything, the button, turns of the clock. the same visit
  *                           replayed from its link, and returned to arrival. its link and its digest go to file F
  *   meter lanes W H D       the surface at date D from k = 1, 2, 3, 6 lanes: differing pixels
+ *   meter rest W H D N      N frames from date D, once asking only what has changed, once asking every observer, and once
+ *                           with bands that go from lane to lane at random: frames that differ
  *   meter digest N          the digest at date N and at arrival after the return
  *   meter time N            law and labels per date to date N
  *   meter entropy A B S     from date A to B: what stands in the world at a date only spreads. S dates later the entropy of
@@ -24,7 +26,7 @@ void cavity_give(void *p, uint64_t bytes);
 uint64_t cavity_bytes(uint32_t w, uint32_t h, uint32_t lane, uint32_t lanes, uint32_t role);
 int32_t cavity_mount(uint32_t w, uint32_t h, uint32_t lane, uint32_t lanes, uint32_t role);
 CavityOrder *cavity_order(void); CavityAnswer *cavity_answer(void);
-int32_t cavity_law(uint32_t into); uint32_t cavity_light(uint32_t a, uint32_t b);
+int32_t cavity_law(uint32_t into); uint32_t cavity_light_open(uint32_t a, uint32_t b); const uint32_t *cavity_light_band(uint32_t q, uint32_t whole); uint32_t cavity_light_close(void);
 uint8_t *ll_framebuffer(void); int32_t ll_settled_row(uint32_t y);
 
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec * 1e3 + (double)t.tv_nsec * 1e-6; }
@@ -48,6 +50,11 @@ static void hand_new(CavityHand *h, int32_t *view, int32_t x, int32_t y) {
 }
 static void go(void *w, int32_t n) { inputs_read(inputs_registers()); law_run(w, n); at_date += n; }
 
+/* a lane's share of a frame when the bands are dealt in turn */
+static uint32_t of_lanes = 1, this_lane, bands;
+static int32_t anew;                                      /* how many bands of 256 another lane has just had */
+static void light_all(uint32_t a, uint32_t b) { if (cavity_light_open(a, b)) for (uint32_t q = 0; q < bands; q++) if (q % of_lanes == this_lane) cavity_light_band(q, anew && upto(256) < anew); cavity_light_close(); }
+
 /* a frame of a mounted slab at a date, between the date before it and itself */
 static void frame(int64_t date, int32_t between, double *law, double *light) {
     static uint32_t n;
@@ -57,12 +64,12 @@ static void frame(int64_t date, int32_t between, double *law, double *light) {
     if (between < 65536) { o->date = date - 1; o->sight[0] = ++n; cavity_law(0); } else o->sight[0] = ++n;
     o->date = date; o->sight[1] = ++n; cavity_law(1);
     const double t1 = now();
-    o->between = between; cavity_light(between < 65536 ? 0 : 1, 1);
+    o->between = between; light_all(between < 65536 ? 0 : 1, 1);
     *law += (t1 - t0) / (between < 65536 ? 2. : 1.); *light += now() - t1;
 }
 static void order_new(int32_t w, int32_t h, uint32_t ask) {
     static uint32_t visit;
-    CavityOrder *o = cavity_order(); memset(o, 0, sizeof *o); (void)w;
+    CavityOrder *o = cavity_order(); memset(o, 0, sizeof *o); (void)w; bands = ((uint32_t)h + CAVITY_BAND - 1u) / CAVITY_BAND;
     o->seed[0] = law_seed[0]; o->seed[1] = law_seed[1]; o->visit = ++visit; o->dial[0] = 12; o->dial[1] = 5; o->ask = ask; o->open[0] = h / 14; o->open[1] = h - h / 5;
 }
 
@@ -160,12 +167,12 @@ int main(int argc, char **argv) {
             void *slab = aligned_alloc(64, (bytes + 63u) & ~UINT64_C(63)); memset(slab, 0xA5, bytes);
             cavity_give(slab, bytes);
             if (cavity_mount(W, H, j, ks[q], 3) != 0) { say("mount", 0); return 1; }
-            order_new((int32_t)W, (int32_t)H, 3);
+            order_new((int32_t)W, (int32_t)H, 3); of_lanes = ks[q]; this_lane = j;
             double law = 0, light = 0; uint32_t faults = 0;
             const int32_t stops[5] = { D - 120, D - 60, D, D + 1, D - 20 }, turn[5] = { 0, 300, 300, 2300, 0 }, part[5] = { 65536, 65536, 30000, 65536, 50000 };
             for (int i = 0; i < 5; i++) {
                 cavity_order()->view[0] = turn[i]; cavity_order()->view[1] = turn[i] * 2; frame(stops[i], part[i], &law, &light); faults += cavity_answer()->faults; date[i] = cavity_answer()->date;
-                for (uint32_t y = 0; y < H; y++) { const int32_t r = ll_settled_row(y); if (r < 0) continue; const uint8_t *p = ll_framebuffer() + (size_t)r * W * 4u; if (!q) memcpy(whole[i] + (size_t)y * W * 4u, p, (size_t)W * 4u); else for (uint32_t x = 0; x < W; x++) differ[q] += memcmp(whole[i] + ((size_t)y * W + x) * 4u, p + 4 * x, 4) != 0; }
+                for (uint32_t y = 0; y < H; y++) { const int32_t r = ll_settled_row(y); if (y / CAVITY_BAND % ks[q] != j) continue; const uint8_t *p = ll_framebuffer() + (size_t)r * W * 4u; if (!q) memcpy(whole[i] + (size_t)y * W * 4u, p, (size_t)W * 4u); else for (uint32_t x = 0; x < W; x++) differ[q] += memcmp(whole[i] + ((size_t)y * W + x) * 4u, p + 4 * x, 4) != 0; }
             }
             if (j == 0) printf("k %u lane 0: light %.2f ms a frame, slab %.1f MB, faults %u, entropy %.4f price %d\n", ks[q], light / 5., (double)bytes / 1e6, faults, cavity_answer()->reading[0] / 65536., cavity_answer()->reading[2]);
             fails += faults != 0;
@@ -173,6 +180,34 @@ int main(int argc, char **argv) {
         }
         for (int q = 1; q < 4; q++) { printf("k %u: %zu differing pixels in five frames\n", ks[q], differ[q]); fails += differ[q] != 0; }
         (void)join; (void)date;
+    } else if (!strcmp(m, "rest")) {
+        const uint32_t W = (uint32_t)atoi(argv[2]), H = (uint32_t)atoi(argv[3]); const int32_t D = atoi(argv[4]), n = atoi(argv[5]);
+        uint64_t *seen = calloc((size_t)n * 64u, 8); size_t differ[3] = { 0 }; uint32_t faults = 0;
+        int32_t view[CAVITY_VIEW] = { 0 }; CavityHand h;
+        at_date = D + 4; hand_new(&h, view, 0, 0); law_button(&h); at_date = D + 4 + n / 3; h.phase = LAW_UP; h.date = at_date; law_button(&h);
+        at_date = D + n / 2; inputs_add(at_date, 24, 9000);
+        for (int pass = 0; pass < 3; pass++) {
+            static const int32_t part[3] = { 0, 256, 40 };
+            const uint64_t bytes = cavity_bytes(W, H, 0, 1, 3);
+            void *slab = aligned_alloc(64, (bytes + 63u) & ~UINT64_C(63)); memset(slab, 0xA5, bytes); cavity_give(slab, bytes);
+            if (cavity_mount(W, H, 0, 1, 3) != 0) { say("mount", 0); return 1; }
+            order_new((int32_t)W, (int32_t)H, 1); anew = part[pass];
+            double law = 0, light = 0; uint64_t moved = 0;
+            for (int32_t i = 0; i < n; i++) {
+                if (i > 2 * n / 3 && i < 5 * n / 6) cavity_order()->view[0] += 90;                /* the lens turns for a while */
+                if (i == n - 1) cavity_order()->ask |= 2u;
+                frame(D + i, i & 1 ? 65536 : 20000, &law, &light); moved += cavity_answer()->moved;
+                for (uint32_t q = 0; q < bands; q++) {
+                    uint64_t k = UINT64_C(0xcbf29ce484222325); const uint8_t *p = ll_framebuffer() + (size_t)q * CAVITY_BAND * W * 4u; const size_t e = (size_t)((q + 1) * CAVITY_BAND < H ? CAVITY_BAND : H - q * CAVITY_BAND) * W / 2u;
+                    for (size_t w = 0; w < e; w++) { uint64_t v; memcpy(&v, p + 8 * w, 8); k = (k ^ v) * UINT64_C(0x100000001b3); }
+                    if (!pass) seen[(size_t)i * 64u + q] = k; else if (seen[(size_t)i * 64u + q] != k) { if (!differ[pass]++) printf("first at date %d, band %u\n", D + i, q); }
+                }
+            }
+            faults += cavity_answer()->faults;
+            printf("%-34s light %.2f ms a frame, %.1f%% of the observers changed in one\n", pass == 0 ? "asked only what has changed" : pass == 1 ? "asked everything" : "bands from lane to lane", light / n, 100. * (double)moved / n / ((double)W * H));
+            anew = 0; free(slab);
+        }
+        say("a band asked only where it has changed is the band asked whole", !differ[1]); say("and it is whichever lane has it", !differ[2]); say("the lattice is true", !faults);
     } else if (!strcmp(m, "shot")) {
         const uint32_t W = (uint32_t)atoi(argv[2]), H = (uint32_t)atoi(argv[3]);
         const uint64_t bytes = cavity_bytes(W, H, 0, 1, 3);
@@ -182,6 +217,9 @@ int main(int argc, char **argv) {
         for (int i = 5; i < argc; i++) {
             if (argv[i][0] == 't') { cavity_order()->view[0] = atoi(argv[i] + 1); continue; }
             if (argv[i][0] == 'u') { cavity_order()->view[1] = atoi(argv[i] + 1); continue; }
+            if (argv[i][0] == 'z') { cavity_order()->view[2] = atoi(argv[i] + 1); continue; }
+            if (argv[i][0] == 'h') { cavity_order()->view[5] = atoi(argv[i] + 1); continue; }
+            if (argv[i][0] == 'k') { at_date = atoi(argv[i] + 1); inputs_add(at_date, 24, 9000); continue; }
             if (argv[i][0] == 'p') { CavityHand h; at_date = atoi(argv[i] + 1); hand_new(&h, cavity_order()->view, 0, 0); h.w = (int32_t)W; h.h = (int32_t)H; h.open[0] = (int32_t)H / 14; h.open[1] = (int32_t)(H - H / 5); law_button(&h); at_date += atoi(strchr(argv[i], ':') + 1); h.phase = LAW_UP; h.date = at_date; law_button(&h); continue; }
             double law = 0, light = 0;
             frame(atoi(argv[i]), 65536, &law, &light); law = 0; light = 0; cavity_order()->sight[0]++; frame(atoi(argv[i]) + 1, 65536, &law, &light);
