@@ -57,7 +57,7 @@ Water coming down from above presses the pool outwards. The three-dimensional pr
 | 57.15 mm | 82.55 to 247.65 mm | 181 ms | 184 ms |
 | 114.30 mm | 82.55 to 234.95 mm | 133 ms | 155 ms |
 
-Both rows start at the mark the authors used to synchronize their films. The taller column still takes about 22 ms too long. The experiment used a sector of a cylinder between radial walls. The simulation uses a full cylinder on an open plane. These times describe the motion in the simulation. The browser can take longer to draw it.
+Both rows start at the mark the authors used to synchronize their films. For the 114.30 mm column, the simulated front reaches the mark 22 ms after the filmed front. The experiment used a sector of a cylinder between radial walls. The simulation uses a full cylinder on an open plane. These times describe the motion in the simulation. The browser can take longer to draw it.
 
 The stream and the pool meet on the table. Where they overlap, the light ray passes through one body of water. To find its surface, the renderer [measures how much room the stream occupies above the pool](native/isovolume.h). It takes four vertical lines through each cell, cuts each line at the local water depth and measures the remaining length at different densities. It chooses the density that gives the unpooled water its share of the fill.
 

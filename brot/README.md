@@ -46,7 +46,7 @@ The wasm build needs LLVM `clang` and `wasm-ld`; `native/Makefile` names their p
 
 `npm run verify` also checks the deep landmarks against an independent BigInt fixed-point iteration of 30 pixels each.
 
-For the optical test, install `playwright-core` and its WebKit browser and start the preview. Run `node tests/flight.mjs` for both flight and settled iteration counts against 882-bit arithmetic at 17 magnifications. Run `BEAUTY=1 node tests/flight.mjs` to compare complete frame digests after rewind and replay. Set `CHROMIUM` to a Chromium executable to repeat in a second browser. These are sampled comparisons, not a proof for every pixel.
+For the optical test, install `playwright-core` and its WebKit browser and start the preview. Run `node tests/flight.mjs` to compare iteration counts at sampled pixels during flight and after settling. The reference uses 882-bit arithmetic at 17 magnifications. Run `BEAUTY=1 node tests/flight.mjs` to compare complete frame digests after rewind and replay. Set `CHROMIUM` to a Chromium executable to repeat in a second browser.
 
 `public/_headers` and the preview server send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. The shared plate needs both.
 
