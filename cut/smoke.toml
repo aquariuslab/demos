@@ -1,0 +1,8 @@
+name = "aquariuslab-smoke"
+compatibility_date = "2026-11-28"
+routes = [
+  { pattern = "smoke.aquariuslab.org", custom_domain = true }
+]
+
+[assets]
+directory = "../site/smoke"

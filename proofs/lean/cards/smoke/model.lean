@@ -1,0 +1,169 @@
+/-! smoke: the law of `native/smoke_law.c`, its visits and its registers.
+
+the smoke is held in two films. a date reads one film and moves the other by what it read, so the date is undone by
+reading the same film again and taking the same amount away. nothing about the wind is assumed: it may be any function of
+the date, of the film it reads and of the hands up to that date. -/
+
+namespace smoke
+
+/-- every coordinate of a film, one integer below its own modulus -/
+abbrev film := Nat → Int
+def lawful (n x : film) : Prop := ∀ i, 0 ≤ x i ∧ x i < n i
+
+/-- a film moved by an amount, on the torus that covers the box twice -/
+def kick (n d x : film) : film := fun i => (x i + d i) % n i
+def unkick (n d x : film) : film := fun i => (x i - d i) % n i
+
+theorem kick_lawful (n d x : film) (h : ∀ i, 0 < n i) : lawful n (kick n d x) := fun i =>
+  ⟨Int.emod_nonneg _ (by have := h i; omega), Int.emod_lt_of_pos _ (h i)⟩
+theorem unkick_lawful (n d x : film) (h : ∀ i, 0 < n i) : lawful n (unkick n d x) := fun i =>
+  ⟨Int.emod_nonneg _ (by have := h i; omega), Int.emod_lt_of_pos _ (h i)⟩
+
+theorem unkick_kick (n d x : film) (h : lawful n x) : unkick n d (kick n d x) = x := by
+  funext i
+  have e : ((x i + d i) % n i - d i) % n i = x i % n i := by rw [Int.sub_emod, Int.emod_emod, ← Int.sub_emod]; congr 1; omega
+  simp only [unkick, kick, e]; exact Int.emod_eq_of_lt (h i).1 (h i).2
+theorem kick_unkick (n d x : film) (h : lawful n x) : kick n d (unkick n d x) = x := by
+  funext i
+  have e : ((x i - d i) % n i + d i) % n i = x i % n i := by rw [Int.add_emod, Int.emod_emod, ← Int.add_emod]; congr 1; omega
+  simp only [unkick, kick, e]; exact Int.emod_eq_of_lt (h i).1 (h i).2
+
+structure world where
+  a : film
+  b : film
+def ok (n : film) (w : world) : Prop := lawful n w.a ∧ lawful n w.b
+
+/-- one date: an even one reads `a` and moves `b`, an odd one reads `b` and moves `a` -/
+def date (n : film) (wind : film → film) (even : Bool) (w : world) : world :=
+  if even then ⟨w.a, kick n (wind w.a) w.b⟩ else ⟨kick n (wind w.b) w.a, w.b⟩
+def undate (n : film) (wind : film → film) (even : Bool) (w : world) : world :=
+  if even then ⟨w.a, unkick n (wind w.a) w.b⟩ else ⟨unkick n (wind w.b) w.a, w.b⟩
+
+theorem date_ok (n : film) (hn : ∀ i, 0 < n i) (wind : film → film) (e : Bool) (w : world) (h : ok n w) : ok n (date n wind e w) := by
+  cases e
+  · exact ⟨kick_lawful n _ _ hn, h.2⟩
+  · exact ⟨h.1, kick_lawful n _ _ hn⟩
+theorem undate_date (n : film) (wind : film → film) (e : Bool) (w : world) (h : ok n w) : undate n wind e (date n wind e w) = w := by
+  cases e
+  · simp only [date, undate, Bool.false_eq_true, ite_false, unkick_kick n _ _ h.1]
+  · simp only [date, undate, ite_true, unkick_kick n _ _ h.2]
+theorem date_undate (n : film) (wind : film → film) (e : Bool) (w : world) (h : ok n w) : date n wind e (undate n wind e w) = w := by
+  cases e
+  · simp only [date, undate, Bool.false_eq_true, ite_false, kick_unkick n _ _ h.1]
+  · simp only [date, undate, ite_true, kick_unkick n _ _ h.2]
+
+/-- the date is one-to-one and onto, whatever the wind is -/
+theorem smoke_date_bijective (n : film) (hn : ∀ i, 0 < n i) (wind : film → film) (e : Bool) :
+    (∀ v w, ok n v → ok n w → date n wind e v = date n wind e w → v = w) ∧ (∀ w, ok n w → ∃ v, ok n v ∧ date n wind e v = w) := by
+  constructor
+  · intro v w hv hw h
+    rw [← undate_date n wind e v hv, ← undate_date n wind e w hw, h]
+  · intro w hw
+    refine ⟨undate n wind e w, ?_, date_undate n wind e w hw⟩
+    cases e
+    · exact ⟨unkick_lawful n _ _ hn, hw.2⟩
+    · exact ⟨hw.1, unkick_lawful n _ _ hn⟩
+
+/-! a visit: the hands are a function of the date, and a date sees the hands up to itself -/
+
+/-- `k` dates out from arrival. the wind of date `t` may read every hand laid at or before `t`. -/
+def visit {hand : Type} (n : film) (wind : Nat → (Nat → hand) → film → film) (hands : Nat → hand) (w : world) : Nat → world
+  | 0 => w
+  | k + 1 => date n (wind k hands) (k % 2 == 0) (visit n wind hands w k)
+/-- and `k` dates back from date `k` -/
+def unvisit {hand : Type} (n : film) (wind : Nat → (Nat → hand) → film → film) (hands : Nat → hand) (w : world) : Nat → world
+  | 0 => w
+  | k + 1 => unvisit n wind hands (undate n (wind k hands) (k % 2 == 0) w) k
+
+theorem visit_ok {hand : Type} (n : film) (hn : ∀ i, 0 < n i) (wind : Nat → (Nat → hand) → film → film) (hands : Nat → hand) (w : world) (h : ok n w) (k : Nat) :
+    ok n (visit n wind hands w k) := by
+  induction k with
+  | zero => exact h
+  | succ k ih => exact date_ok n hn _ _ _ ih
+
+/-- any visit, of any length, under any hands, returns to arrival -/
+theorem smoke_visit_returns {hand : Type} (n : film) (hn : ∀ i, 0 < n i) (wind : Nat → (Nat → hand) → film → film) (hands : Nat → hand) (w : world) (h : ok n w) (k : Nat) :
+    unvisit n wind hands (visit n wind hands w k) k = w := by
+  induction k with
+  | zero => rfl
+  | succ k ih =>
+    simp only [visit, unvisit]
+    rw [undate_date n _ _ _ (visit_ok n hn wind hands w h k)]; exact ih
+
+/-- what a hand does at date `k` or later leaves every date up to `k` as it was, so the past of a visit stands -/
+theorem the_past_stands {hand : Type} (n : film) (wind : Nat → (Nat → hand) → film → film)
+    (sees : ∀ t f g x, (∀ s, s ≤ t → f s = g s) → wind t f x = wind t g x)
+    (f g : Nat → hand) (w : world) (k : Nat) (h : ∀ s, s < k → f s = g s) : visit n wind f w k = visit n wind g w k := by
+  induction k with
+  | zero => rfl
+  | succ k ih =>
+    simp only [visit]
+    rw [ih (fun s hs => h s (by omega))]
+    have e : wind k f = wind k g := by funext x; exact sees k f g x (fun s hs => h s (by omega))
+    rw [e]
+
+/-! the turn between the films: their difference is turned by three shears, and their middle stands -/
+
+def shear (f : Int → Int) (p : Int × Int) : Int × Int := (p.1 + f p.2, p.2)
+def unshear (f : Int → Int) (p : Int × Int) : Int × Int := (p.1 - f p.2, p.2)
+theorem shear_returns (f : Int → Int) (p : Int × Int) : unshear f (shear f p) = p := by
+  simp only [shear, unshear]; ext <;> simp <;> omega
+
+/-- the films from their middle and their difference, with any rounding of the half -/
+def films (half : Int → Int) (m d : Int) : Int × Int := (m - half d + d, m - half d)
+def middle (half : Int → Int) (p : Int × Int) : Int := p.2 + half (p.1 - p.2)
+theorem films_middle (half : Int → Int) (m d : Int) : middle half (films half m d) = m ∧ (films half m d).1 - (films half m d).2 = d := by
+  have e : m - half d + d - (m - half d) = d := by omega
+  constructor
+  · show m - half d + half (m - half d + d - (m - half d)) = m
+    rw [e]; omega
+  · exact e
+/-- so the turn moves neither film's middle, and undoes itself through the inverse of whatever it did to the difference -/
+theorem turn_keeps_the_middle (half turn : Int → Int) (p : Int × Int) :
+    middle half (films half (middle half p) (turn (p.1 - p.2))) = middle half p := (films_middle half _ _).1
+theorem turn_returns (half turn back : Int → Int) (h : ∀ d, back (turn d) = d) (p : Int × Int) :
+    (let q := films half (middle half p) (turn (p.1 - p.2)); films half (middle half q) (back (q.1 - q.2))) = p := by
+  have e := films_middle half (middle half p) (turn (p.1 - p.2))
+  simp only [e.1, e.2, h]
+  unfold films middle; ext <;> simp <;> omega
+
+/-! the registers -/
+
+/-- a place on the covering torus is a side of the glass and a place in the box, and no two share both -/
+def side (w x : Int) : Bool × Int := if x < w then (false, x) else (true, 2 * w - 1 - x)
+def unside (w : Int) (p : Bool × Int) : Int := if p.1 then 2 * w - 1 - p.2 else p.2
+theorem side_exact (w x : Int) : unside w (side w x) = x := by
+  unfold unside side; split <;> simp_all <;> omega
+theorem side_in_the_box (w x : Int) (h : 0 ≤ x ∧ x < 2 * w) : 0 ≤ (side w x).2 ∧ (side w x).2 < w := by
+  unfold side; split <;> simp_all <;> omega
+
+/-- a bank is an origin and a date, and gives both back -/
+theorem bank_exact (o d : Nat) (h : d < 10 ^ 14) : (o * 10 ^ 14 + d) / 10 ^ 14 = o ∧ (o * 10 ^ 14 + d) % 10 ^ 14 = d := by omega
+/-- so the sites of two origins are never the same site, and one register carries them all -/
+theorem origins_apart (o p d e : Nat) (hd : d < 10 ^ 14) (he : e < 10 ^ 14) (h : o * 10 ^ 14 + d = p * 10 ^ 14 + e) : o = p ∧ d = e := by omega
+
+/-- what the parcels lay on the chamber is a sum, so the order they are visited in never shows -/
+theorem walk_is_free (f : Nat → Int) (l m : List Nat) (h : l.Perm m) : (l.map f).sum = (m.map f).sum := by
+  induction h with
+  | nil => rfl
+  | cons a _ ih => simp [ih]
+  | swap a b l => simp; omega
+  | trans _ _ ih1 ih2 => exact ih1.trans ih2
+
+/-- the dial's circle: the least multiple of four at or above what the accuracy asks -/
+theorem bins_multiple_of_four (x : Nat) : (x + 3) / 4 * 4 % 4 = 0 ∧ x ≤ (x + 3) / 4 * 4 ∧ (x + 3) / 4 * 4 < x + 4 := by omega
+
+end smoke
+
+#print axioms smoke.smoke_date_bijective
+#print axioms smoke.smoke_visit_returns
+#print axioms smoke.the_past_stands
+#print axioms smoke.shear_returns
+#print axioms smoke.turn_keeps_the_middle
+#print axioms smoke.turn_returns
+#print axioms smoke.side_exact
+#print axioms smoke.side_in_the_box
+#print axioms smoke.bank_exact
+#print axioms smoke.origins_apart
+#print axioms smoke.walk_is_free
+#print axioms smoke.bins_multiple_of_four

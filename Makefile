@@ -1,18 +1,51 @@
-.PHONY: all water beach brot fluid test
+# every instrument of the cavity is one zero-import module, one lane script and one document.
+#   make smoke      build site/smoke
+#   make verify     the stack against its lock, the proofs, and every gate of the law on two builds and the module
+#   make water beach brot fluid   the four instruments in their own folders
+CC ?= cc
+LEAN ?= lean
+NODE ?= node
+CFLAGS := -std=c11 -Wall -Wextra -Werror -ffp-contract=off -DCOLONY_CAVITY_SHIM -Inative -Istack
+CORES := stack/liquidlight_core.c stack/softshell_core.c stack/qbit.c
+CAVITY := native/cavity.c native/cavity_dial.c native/cavity_link.c native/cavity_shell.c
+MODULE := native/cavity_shim.c
+SMOKE := native/smoke_cavity.c native/smoke_law.c native/smoke_light.c
 
-all: water beach brot fluid
+.PHONY: all cavity smoke verify stack lean gates water beach brot fluid test clean
+all: smoke water beach brot fluid
+
+smoke: $(CAVITY) $(MODULE) $(SMOKE) $(CORES)
+	$(NODE) tools/build.mjs smoke
+
+.build/%-o3: tools/meter.c $(CAVITY) $(CORES) $(wildcard native/*)
+	@mkdir -p .build
+	$(CC) -O3 $(CFLAGS) tools/meter.c $(CAVITY) $(wildcard native/$*_*.c) $(CORES) -lm -o $@
+.build/%-o0: tools/meter.c $(CAVITY) $(CORES) $(wildcard native/*)
+	@mkdir -p .build
+	$(CC) -O0 $(CFLAGS) tools/meter.c $(CAVITY) $(wildcard native/$*_*.c) $(CORES) -lm -o $@
+
+stack:
+	@awk '{print $$1"  "$$2}' stack.lock | shasum -a 256 -c -
+lean:
+	@for f in proofs/lean/cards/*/model.lean; do echo "$$f"; $(LEAN) -DwarningAsError=true $$f > .lean.txt || { cat .lean.txt; exit 1; }; ! grep -q sorryAx .lean.txt || exit 1; done; rm -f .lean.txt
+gates: smoke .build/smoke-o3 .build/smoke-o0
+	./.build/smoke-o3 return 10000
+	./.build/smoke-o3 entropy 1000 8000 32
+	./.build/smoke-o3 dial 200000
+	./.build/smoke-o3 lanes 900 1640 750
+	@for s in 1 2 3 4 5 6 7 8; do ./.build/smoke-o3 visit $$s 60 || exit 1; done
+	@a=$$(./.build/smoke-o3 digest 1200); b=$$(./.build/smoke-o0 digest 1200); c=$$($(NODE) tools/meter.mjs smoke digest 1200 | sed 's/ faults 0//'); echo "$$a"; [ "$$a" = "$$b" ] && [ "$$a" = "$$c" ] && echo "-O3, -O0 and the module stand on one digest"
+verify: stack lean gates
 
 water:
 	cd water && npm ci --ignore-scripts --no-audit --no-fund && npm run build
-
 beach:
 	cd beach && npm ci --ignore-scripts --no-audit --no-fund && npm run build
-
 brot:
 	cd brot && npm ci --ignore-scripts --no-audit --no-fund && npm run build
-
 fluid:
 	cd fluid && python3 build.py --prebuilt
-
-test:
+test: verify
 	cd fluid && python3 build.py --prebuilt
+clean:
+	rm -rf .build

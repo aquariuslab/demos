@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>aquarius smoke</title>
+<meta name="description" content="carry the cigarette, stir the smoke and turn its time around.">
+<meta name="application-name" content="aquarius♒︎lab">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="aquarius smoke">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0e1319">
+<link rel="canonical" href="https://smoke.aquariuslab.org/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://smoke.aquariuslab.org/">
+<meta property="og:title" content="aquarius smoke / aquarius♒︎lab">
+<meta property="og:description" content="carry the cigarette, stir the smoke and turn its time around.">
+<meta property="og:image" content="https://smoke.aquariuslab.org/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://smoke.aquariuslab.org/og.jpg">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1319'/%3E%3Cpath d='M16 24c-5-4 5-7 0-12 4-1 4-4 1-7' fill='none' stroke='%23cfd9e6' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M12.5 26.5h7' stroke='%23ff7a2e' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;background:#0c1015;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#glass{position:fixed;inset:0;width:100vw;height:100vh;height:100lvh;touch-action:none;cursor:grab;display:block}
+#glass:active{cursor:grabbing}
+button,a{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 14px);height:48px;border:0;padding:0;margin:0;background:none;color:#dfe8f3;opacity:.72;font:500 14px/48px -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:.02em;text-shadow:0 1px 10px #000c;touch-action:none;cursor:pointer;transition:opacity .2s}
+button:hover,button:active,a:hover{opacity:1}
+button:focus-visible,a:focus-visible{outline:1.5px solid #dfe8f3aa;outline-offset:2px;border-radius:12px}
+#clock{left:50%;width:160px;margin-left:-80px;cursor:ew-resize}
+#clock b,#clock i{font:inherit;font-style:normal;pointer-events:none}
+#clock i{display:inline-block;width:14px;opacity:.6}
+#dial{right:calc(env(safe-area-inset-right) + 18px);display:grid;grid-template:"r e" 24px "r p" 24px/40px auto;column-gap:10px;text-align:left;cursor:ns-resize}
+#dial svg{grid-area:r;width:40px;height:40px;margin-top:4px;overflow:visible}
+#dial b{grid-area:e;font:inherit;line-height:26px}
+#dial u{grid-area:p;font:inherit;font-size:11px;line-height:18px;text-decoration:none;opacity:.62}
+#dial *{pointer-events:none}
+#home{top:calc(env(safe-area-inset-top) + 8px);bottom:auto;right:calc(env(safe-area-inset-right) + 12px);width:48px;font-size:22px;text-align:center;text-decoration:none}
+@media (max-width:420px){#clock{width:120px;margin-left:-60px}}
+</style>
+</head>
+<body>
+<main>
+<canvas id="glass" data-n="1" data-law="smoke.ab80925119cd.wasm" data-lane="lane.aeba3e8dec56.mjs" role="img" aria-label="the smoke of one cigarette in a glass chamber. drag the cigarette to carry it, drag the smoke to stir it, drag the floor to turn the chamber."></canvas>
+<a id="home" href="https://aquariuslab.org/" aria-label="aquarius lab">♒︎</a>
+<button id="clock" data-n="2" type="button" aria-label="time. press to turn it around, slide to choose a date."><i data-t="3">›</i><b data-t="2">0</b></button>
+<button id="dial" data-n="4" type="button" aria-label="the entropy of the smoke in bits, and how many looks it takes to read. press to change the cells, slide to change the accuracy."><svg viewBox="-20 -20 40 40" aria-hidden="true"><circle r="18.5" fill="none" stroke="#dfe8f3" stroke-opacity=".34"/><path d="M0-18.5A18.5 18.5 0 0 1 18.5 0" fill="none" stroke="#dfe8f3" stroke-width="1.6" stroke-opacity=".9"/><g data-s="5"><path d="M0 4V-15" stroke="#ff8a3c" stroke-width="1.8" stroke-linecap="round"/></g><circle r="1.9" fill="#dfe8f3"/></svg><b data-t="6">0.000</b><u data-t="7">0</u></button>
+</main>
+<script type="module">const HEAD = 4096, LOG = 262144, SIGHT = HEAD + LOG;
+const glass = document.getElementById("glass"), ink = glass.getContext("2d", { alpha: false });
+const own = self.crossOriginIsolated === true && typeof SharedArrayBuffer === "function";
+const code = await WebAssembly.compileStreaming(fetch(glass.dataset.law));
+const cut = (await WebAssembly.instantiate(code)).exports;
+const view = (p, n) => new Uint8Array(cut.memory.buffer, p, n);
+const letters = new TextDecoder(), say = (p, n) => letters.decode(view(p, n));
+const told = [];
+for (const e of document.querySelectorAll("[data-t]")) told[e.dataset.t] = (s) => { e.firstChild.data = s; };
+for (const e of document.querySelectorAll("[data-s]")) told[e.dataset.s] = (s) => { e.style.transform = s; };
+const cores = navigator.hardwareConcurrency || 2, room = cut.cavity_sight_room(), PLATE = SIGHT + 2 * room;
+const crew = [];
+let bus, I, B, image, here, W = 0, H = 0, number = 0, next = null, busy = true, k = 1;
+function hire(j, word, wait = 250) {
+const w = crew[j] ??= new Worker(glass.dataset.lane, { type: "module" });
+w.onerror = () => { if (crew[j] === w) { w.terminate(); crew[j] = null; setTimeout(() => { if (word[1] === bus) hire(j, word, wait * 2); }, wait); } };
+w.postMessage(word);
+}
+async function surface(w, h, lanes) {
+busy = true; k = lanes;
+if (bus) { Atomics.store(I, 1, 1); Atomics.notify(I, 0); }
+if (w !== W || h !== H) { W = glass.width = w; H = glass.height = h; image = ink.createImageData(w, h); }
+number = 0;
+bus = new (own ? SharedArrayBuffer : ArrayBuffer)(PLATE + w * h * 4);
+I = new Int32Array(bus); B = new Uint8Array(bus); I[4] = room;
+cut.cavity_open(w, h, devicePixelRatio * 16);
+if (own) for (let j = 0; j <= k; j++) hire(j, j ? [code, bus, 2, j - 1, k, w, h] : [code, bus, 1, 0, 1, w, h]);
+else here = await (await import(new URL(glass.dataset.lane, location.href))).lane(code, bus, 3, 0, 1, w, h, here?.c);
+busy = false;
+}
+function frame(ms) {
+requestAnimationFrame(frame);
+if (busy) return;
+if (Atomics.load(I, 2) !== (own ? k + 1 : 1) || Atomics.load(I, 416) !== number) return;
+for (let j = 0; j < k && own; j++) if (Atomics.load(I, 64 + 32 * j) !== number) return;
+if (next) { const n = next; next = null; surface(...n); return; }
+view(cut.cavity_answers(), 1536).set(B.subarray(256, 1792));
+const did = cut.cavity_cut(ms, k);
+if (did & 2) {
+const [x, y, r, b] = new Uint32Array(cut.memory.buffer, cut.cavity_rect(), 4), row = W * 4;
+image.data.set(B.subarray(PLATE + y * row, PLATE + b * row), y * row);
+ink.putImageData(image, 0, 0, x, y, r - x, b - y);
+}
+for (let i = cut.cavity_told(); i--;) { const n = cut.cavity_told_node(i); told[n]?.(say(cut.cavity_text(n), cut.cavity_text_n(n))); }
+if (did & 4) history.replaceState(null, "", `#q=${say(cut.cavity_link(), cut.cavity_link_write())}`);
+B.set(view(cut.cavity_ordered(), 128), 128);
+if (did & 1) B.set(view(cut.cavity_log(), LOG), HEAD);
+number = (number + 1) | 0;
+Atomics.store(I, 0, number); Atomics.notify(I, 0);
+if (here) here.run(number);
+else { const n = cut.cavity_crew(k, 6); if (n !== k && !next) next = [W, H, n]; }
+}
+function arrive() {
+const s = new TextEncoder().encode(location.hash.slice(3));
+if (!location.hash.startsWith("#q=") || s.length > 5600) return;
+view(cut.cavity_link(), s.length).set(s);
+if (cut.cavity_arrive(s.length)) history.replaceState(null, "", location.pathname);
+}
+const on = (e) => +(e.target.closest?.("[data-n]")?.dataset.n ?? 1);
+const hand = (phase) => (e) => {
+if (e.target.closest?.("a") || e.button > 0) return;
+if (!phase) { e.target.setPointerCapture?.(e.pointerId); e.preventDefault(); }
+cut.cavity_hand(e.pointerId, phase, on(e), e.clientX * devicePixelRatio, e.clientY * devicePixelRatio);
+};
+addEventListener("pointerdown", hand(0), { passive: false });
+addEventListener("pointermove", hand(1));
+addEventListener("pointerup", hand(2));
+addEventListener("pointercancel", hand(2));
+addEventListener("keydown", (e) => {
+const key = { " ": 0, ArrowLeft: -1, ArrowRight: 1 }[e.key];
+if (key === undefined || (key === 0 && e.target.closest?.("a,button"))) return;
+e.preventDefault(); cut.cavity_key(key);
+});
+addEventListener("click", (e) => { if (e.detail) return; const n = on(e); if (n > 1) { cut.cavity_hand(-1, 0, n, 0, 0); cut.cavity_hand(-1, 2, n, 0, 0); } });
+addEventListener("hashchange", arrive);
+let begun = false;
+new ResizeObserver(([e]) => {
+const d = e.devicePixelContentBoxSize?.[0];
+const w = d ? d.inlineSize : (e.contentRect.width * devicePixelRatio + 0.5) | 0, h = d ? d.blockSize : (e.contentRect.height * devicePixelRatio + 0.5) | 0;
+if (!w || !h || (begun && !next && w === W && h === H)) return;
+if (begun) { next = [w, h, k]; return; }
+begun = true;
+surface(w, h, own ? (cores > 3 ? 3 : 1) : 1).then(() => { arrive(); requestAnimationFrame(frame); });
+}).observe(glass);</script>
+</body>
+</html>

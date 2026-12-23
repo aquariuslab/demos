@@ -1,0 +1,51 @@
+// build.mjs <instrument>: one module, one lane script, one document. every file is named by its bytes.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), ".."), name = process.argv[2] ?? "smoke";
+const stack = process.env.STACK ?? join(root, "stack"), site = join(root, "site", name), out = join(root, ".build");
+const find = (f) => [stack, join(stack, "liquidlight/native"), join(stack, "softshell/src"), join(stack, "qbit/native"), join(stack, "pbit/src")].map((d) => join(d, f)).find(existsSync);
+const law = readdirSync(join(root, "native")).filter((f) => f.startsWith(`${name}_`) && f.endsWith(".c"));
+const cavity = ["cavity.c", "cavity_dial.c", "cavity_link.c", "cavity_shell.c", "cavity_shim.c"];
+const cores = ["liquidlight_core.c", "softshell_core.c", "qbit.c"].map(find);
+const clang = process.env.WASM_CC ?? (existsSync("/opt/homebrew/opt/llvm/bin/clang") ? "/opt/homebrew/opt/llvm/bin/clang" : "clang");
+const calls = [...readFileSync(join(root, "native/cavity.c"), "utf8").matchAll(/^CV_API .*?\b(cavity_\w+)\(/gm), ...readFileSync(join(root, "native/cavity_shell.c"), "utf8").matchAll(/^CV_API .*?\b(cavity_\w+)\(/gm)].map((m) => m[1]);
+mkdirSync(out, { recursive: true });
+const wasm = join(out, `${name}.wasm`);
+execFileSync(clang, ["--target=wasm32", "-O3", "-msimd128", "-mbulk-memory", "-nostdlib", "-fno-builtin", "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffp-contract=off", "-ffunction-sections", "-fdata-sections",
+  "-DCOLONY_CAVITY_SHIM", `-I${join(root, "native")}`, ...[...new Set(cores.map(dirname))].map((d) => `-I${d}`),
+  ...[...cavity, ...law].map((f) => join(root, "native", f)), ...cores,
+  "-Wl,--no-entry", "-Wl,--gc-sections", "-Wl,--strip-all", "-Wl,-z,stack-size=1048576", ...calls.map((c) => `-Wl,--export=${c}`), "-o", wasm], { stdio: "inherit" });
+const module = new WebAssembly.Module(readFileSync(wasm)), imports = WebAssembly.Module.imports(module);
+if (imports.length) throw new Error(`the module imports ${imports.map((i) => i.name)}`);
+
+const named = (file, bytes) => { const [stem, ext] = file.split(/\.(?=[^.]+$)/); return `${stem}.${createHash("sha256").update(bytes).digest("hex").slice(0, 12)}.${ext}`; };
+const slim = (s) => s.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("//")).join("\n");
+rmSync(site, { recursive: true, force: true }); mkdirSync(site, { recursive: true });
+const law_ = readFileSync(wasm), lane = Buffer.from(slim(readFileSync(join(root, "cut/lane.mjs"), "utf8")));
+const lawName = named(`${name}.wasm`, law_), laneName = named("lane.mjs", lane);
+writeFileSync(join(site, lawName), law_); writeFileSync(join(site, laneName), lane);
+const html = slim(readFileSync(join(root, `cut/${name}.html`), "utf8")).replaceAll("@LAW@", lawName).replaceAll("@LANE@", laneName).replace("@CUT@", () => slim(readFileSync(join(root, "cut/cut.mjs"), "utf8")) + (process.env.METER ? "\nglobalThis.__c = { cut, view, get I() { return I; }, get k() { return k; } };" : ""));
+writeFileSync(join(site, "index.html"), html);
+writeFileSync(join(site, "_headers"), `/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+/
+  Cache-Control: no-cache
+/*.wasm
+  Cache-Control: public, max-age=31536000, immutable
+/*.mjs
+  Cache-Control: public, max-age=31536000, immutable
+/og.jpg
+  Cache-Control: public, max-age=86400
+  Cross-Origin-Resource-Policy: cross-origin
+`);
+const og = join(root, `cut/${name}.jpg`);
+if (existsSync(og)) copyFileSync(og, join(site, "og.jpg"));
+console.log(`${name}: document ${html.length} B, lane ${lane.length} B, module ${law_.length} B, imports 0, exports ${WebAssembly.Module.exports(module).length}`);
