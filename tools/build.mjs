@@ -56,8 +56,17 @@ writeFileSync(join(site, "_headers"), `/*
 /og.jpg
   Cache-Control: public, max-age=86400
   Cross-Origin-Resource-Policy: cross-origin
+/og-*.png
+  Cache-Control: public, max-age=31536000, immutable
+  Cross-Origin-Resource-Policy: cross-origin
 `);
 const og = join(root, `cut/${name}.jpg`);
 if (existsSync(og)) copyFileSync(og, join(site, "og.jpg"));
+const plate = join(root, `cut/${name}.png`);
+if (existsSync(plate)) {
+  const file = named("og.png", readFileSync(plate)).replace("og.", "og-");
+  if (!html.includes("/" + file)) throw new Error("preview URL and artwork differ");
+  copyFileSync(plate, join(site, file));
+}
 const page = Buffer.byteLength(html);
 console.log(`${name}: document ${page} B, lane ${lane.length} B, module ${law_.length} B, together ${page + lane.length + law_.length} B, imports 0, exports ${WebAssembly.Module.exports(module).length}`);

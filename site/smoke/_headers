@@ -13,3 +13,6 @@
 /og.jpg
   Cache-Control: public, max-age=86400
   Cross-Origin-Resource-Policy: cross-origin
+/og-*.png
+  Cache-Control: public, max-age=31536000, immutable
+  Cross-Origin-Resource-Policy: cross-origin
