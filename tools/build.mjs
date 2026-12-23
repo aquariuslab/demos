@@ -44,14 +44,18 @@ writeFileSync(join(site, "index.html"), html);
 writeFileSync(join(site, "_headers"), `/*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
-  Cross-Origin-Resource-Policy: same-origin
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
 /
+  Cross-Origin-Resource-Policy: same-origin
   Cache-Control: no-cache
+/index.html
+  Cross-Origin-Resource-Policy: same-origin
 /*.wasm
+  Cross-Origin-Resource-Policy: same-origin
   Cache-Control: public, max-age=31536000, immutable
 /*.mjs
+  Cross-Origin-Resource-Policy: same-origin
   Cache-Control: public, max-age=31536000, immutable
 /og.jpg
   Cache-Control: public, max-age=86400
