@@ -46,7 +46,7 @@ static void frame_of(Light *L, int32_t w, int32_t h) {
     const float byh = (float)h * 0.875f / 2.09f, byw = (float)w * 0.84f;
     L->dist = 12.f; L->s = fmin_(byh, byw);
     L->cx = (float)w * 0.5f; L->cy = (float)h * 0.03f + (float)h * 0.875f * 0.5f;
-    if (byw < byh) L->cy = (float)h * 0.47f;
+    if (byw < byh) L->cy = (float)h * 0.415f;
     L->rw = ((int32_t)(L->s * 1.52f) + 15) & ~15;
     L->x0 = (int32_t)L->cx - L->rw / 2;
 }

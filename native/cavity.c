@@ -59,6 +59,7 @@ CV_API int32_t cavity_mount(uint32_t w, uint32_t h, uint32_t lane, uint32_t lane
     if (!base || !w || !h || lane >= lanes || lanes >= CAVITY_LANES || (C.role && C.role != role)) return -1;
     C.world = base; C.sight = base + at[0]; C.light = C.sight + at[1]; C.arena = C.light + at[2];
     C.role = role; C.lane = lane; C.lanes = lanes; C.w = w; C.h = h;
+    __builtin_memset(&C.answer, 0, sizeof C.answer);              /* a new surface has shown nothing yet */
     if (!(role & CAVITY_LIGHT)) return 0;
     if (ll_init(C.arena, at[3], &c) != 0) return -2;
     return law_light_mount(C.light, (int32_t)w, (int32_t)h, (int32_t)lane, (int32_t)lanes);

@@ -12,6 +12,7 @@ for (const e of document.querySelectorAll("[data-s]")) told[e.dataset.s] = (s) =
 
 const cores = navigator.hardwareConcurrency || 2, room = cut.cavity_sight_room(), PLATE = SIGHT + 2 * room;
 const crew = [];
+const dots = () => Math.min(devicePixelRatio, 2);          // observers a css pixel
 let bus, I, B, image, here, W = 0, H = 0, number = 0, next = null, busy = true, k = 1;
 
 // a lane whose script did not arrive is asked for again, a little later each time
@@ -28,7 +29,7 @@ async function surface(w, h, lanes) {
   number = 0;
   bus = new (own ? SharedArrayBuffer : ArrayBuffer)(PLATE + w * h * 4);
   I = new Int32Array(bus); B = new Uint8Array(bus); I[4] = room;
-  cut.cavity_open(w, h, devicePixelRatio * 16);
+  cut.cavity_open(w, h, dots() * 16);
   if (own) for (let j = 0; j <= k; j++) hire(j, j ? [code, bus, 2, j - 1, k, w, h] : [code, bus, 1, 0, 1, w, h]);
   else here = await (await import(new URL(glass.dataset.lane, location.href))).lane(code, bus, 3, 0, 1, w, h, here?.c);
   busy = false;
@@ -54,7 +55,6 @@ function frame(ms) {
   number = (number + 1) | 0;
   Atomics.store(I, 0, number); Atomics.notify(I, 0);
   if (here) here.run(number);
-  else { const n = cut.cavity_crew(k, 6); if (n !== k && !next) next = [W, H, n]; }
 }
 
 function arrive() {
@@ -68,7 +68,8 @@ const on = (e) => +(e.target.closest?.("[data-n]")?.dataset.n ?? 1);
 const hand = (phase) => (e) => {
   if (e.target.closest?.("a") || e.button > 0) return;
   if (!phase) { e.target.setPointerCapture?.(e.pointerId); e.preventDefault(); }
-  cut.cavity_hand(e.pointerId, phase, on(e), e.clientX * devicePixelRatio, e.clientY * devicePixelRatio);
+  const r = glass.getBoundingClientRect();
+  cut.cavity_hand(e.pointerId, phase, on(e), (e.clientX - r.left) * dots(), (e.clientY - r.top) * dots());
 };
 addEventListener("pointerdown", hand(0), { passive: false });
 addEventListener("pointermove", hand(1));
@@ -82,12 +83,29 @@ addEventListener("keydown", (e) => {
 addEventListener("click", (e) => { if (e.detail) return; const n = on(e); if (n > 1) { cut.cavity_hand(-1, 0, n, 0, 0); cut.cavity_hand(-1, 2, n, 0, 0); } });
 addEventListener("hashchange", arrive);
 
+// one plane from edge to edge: on a phone its head stands under the status bar and its foot under the toolbar, so the
+// document rests scrolled by half of what the browser covers. only the controls keep to the open part.
+const plane = glass.parentElement, root = document.documentElement;
+let rest = 0, still = 0;
+function bleed() {
+  const w = root.clientWidth, y = parseFloat(getComputedStyle(plane).minHeight), a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height), tall = y > w;
+  const phone = CSS.supports("-webkit-touch-callout", "none") && !matchMedia("(display-mode:standalone)").matches;
+  const all = navigator.maxTouchPoints > 0 && a && (phone || w === screen.width || w === screen.height) ? Math.ceil(tall ? w * b / a : w * a / b) : 0, panel = all > y ? all : 0;
+  plane.style.setProperty("--panel", `${panel}px`);
+  rest = panel && tall && phone ? Math.round((panel - y) / 2) : 0;
+  settle();
+}
+const settle = () => { if ((visualViewport?.scale ?? 1) === 1 && Math.round(scrollY) !== rest) scrollTo(0, rest); };
+bleed();
+addEventListener("resize", bleed); addEventListener("pageshow", bleed); visualViewport?.addEventListener("resize", bleed);
+addEventListener("scroll", () => { clearTimeout(still); still = setTimeout(settle, 480); }, { passive: true });
+
 let begun = false;
 new ResizeObserver(([e]) => {
-  const d = e.devicePixelContentBoxSize?.[0];
-  const w = d ? d.inlineSize : (e.contentRect.width * devicePixelRatio + 0.5) | 0, h = d ? d.blockSize : (e.contentRect.height * devicePixelRatio + 0.5) | 0;
+  const d = devicePixelRatio > 2 ? null : e.devicePixelContentBoxSize?.[0];
+  const w = d ? d.inlineSize : (e.contentRect.width * dots() + 0.5) | 0, h = d ? d.blockSize : (e.contentRect.height * dots() + 0.5) | 0;
   if (!w || !h || (begun && !next && w === W && h === H)) return;
   if (begun) { next = [w, h, k]; return; }
   begun = true;
-  surface(w, h, own ? (cores > 3 ? 3 : 1) : 1).then(() => { arrive(); requestAnimationFrame(frame); });
+  surface(w, h, own ? (cores > 8 ? 5 : cores > 6 ? 4 : 3) : 1).then(() => { arrive(); requestAnimationFrame(frame); });
 }).observe(glass);
