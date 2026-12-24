@@ -49,7 +49,7 @@ typedef struct {
     SmokeRoll *roll; GrainGlass glass;                     /* the cigarette, and the grains of a band on the glass */
     f4     *body, *gloss; int32_t *holder; uint32_t *used_at; Kept band[BANDS];       /* what is solid, a slot for each band that has any; the same in the black gloss, at half the size */
     int32_t whole[BANDS][4], part[BANDS][4], gloss_box[4], *was_lo, *was_hi, *soft_lo, *soft_hi; float was[ASH_BODIES][3];      /* where the solid part of each band is, and what of it changed in the last step */
-    Cell   *cell; int32_t *in, first[BANDS + 1], cells;    /* the cells of the skin, and those each band is read on */
+    Cell   *cell; uint32_t *rows; int32_t cells;           /* the cells of the skin, and the first and the last band each is read on. a band asks all of them: there is no list, and so no end to one */
     Spot    coal, foot, tip; Stick stick, stood; float focus, sharp, reach, R, bare; int32_t smoky;       /* the cigarette now, and as the still room has it */
     int16_t *soft; f4 *veil; int32_t from_[BAND / 2 + 4], to_[BAND / 2 + 4], air0[BAND / 2 + 4], air1[BAND / 2 + 4];      /* a band at every second observer: as it is shown, and how much smoke lets through and adds; where each row holds, and where smoke is */
     f4      row_[8192 / 2 + 24];
@@ -102,7 +102,7 @@ static uint64_t lay_out(Light *L, uint8_t *at) {
     const int real = at != (uint8_t *)0;
 #define TAKE(p, bytes) do { if (real) (p) = (void *)at; at += up16(bytes); } while (0)
     const uint64_t w = (uint64_t)L->w, h = (uint64_t)L->h;
-    TAKE(L->roll, sizeof(SmokeRoll) + 16u); TAKE(L->glass.grain, (uint64_t)GRAINS * sizeof(Grain)); TAKE(L->glass.held, (uint64_t)GRAINS * 4u); TAKE(L->cell, (uint64_t)SMOKE_N * 2u * sizeof(Cell)); TAKE(L->in, (uint64_t)SMOKE_N * 4u * 4u);         /* these stay where they are when the surface changes */
+    TAKE(L->roll, sizeof(SmokeRoll) + 16u); TAKE(L->glass.grain, (uint64_t)GRAINS * sizeof(Grain)); TAKE(L->glass.held, (uint64_t)GRAINS * 4u); TAKE(L->cell, (uint64_t)SMOKE_N * 2u * sizeof(Cell)); TAKE(L->rows, ((uint64_t)SMOKE_N * 2u + 4u) * 4u);         /* these stay where they are when the surface changes */
     int32_t most = BAND;
     for (int v = 0; v < LEVELS; v++) {
         Plane *p = &L->lv[v];
@@ -621,8 +621,7 @@ static void cells(Light *L, int32_t from, int32_t n) {
     float top[3]; for (int c = 0; c < 3; c++) top[c] = k->at[c] + k->axis[c] * (k->burn + fmax_(k->ash - 0.45f * k->r, 0.f));
     L->foot = spot(l, k->at); L->tip = spot(l, top);
     const Hide hide = hide_of(L);
-    int32_t count = 0, *first = L->first;
-    for (int32_t b = 0; b <= L->bands; b++) first[b] = 0;
+    int32_t count = 0;
     for (int32_t i = from; i < n; i++) {
         if (L->age[i] < 0.f || L->iz[i] <= 0.f) continue;
         const int breath = L->age[i] >= (float)SMOKE_BREATH;
@@ -670,14 +669,9 @@ static void cells(Light *L, int32_t from, int32_t n) {
             *o = (Cell){ .i = i, .l = w.l, .ymin = hy - reach < 0.f ? 0 : (int32_t)(hy - reach) / BAND, .ymax = hy + reach >= (float)L->h ? L->bands - 1 : (int32_t)(hy + reach) / BAND, .m = m * haze, .haze = 1.f, .a = w.a, .b = w.b, .hx = hx, .hy = hy };
         }
     }
-    /* dealt to the bands, in their order */
     L->cells = count;
-    for (int32_t c = 0; c < count; c++) for (int32_t b = L->cell[c].ymin; b <= L->cell[c].ymax; b++) first[b + 1]++;
-    for (int32_t b = 0; b < L->bands; b++) first[b + 1] += first[b];
-    if (first[L->bands] > 4 * SMOKE_N) { for (int32_t b = 0; b <= L->bands; b++) first[b] = 0; return; }
-    for (int32_t c = 0; c < count; c++) for (int32_t b = L->cell[c].ymin; b <= L->cell[c].ymax; b++) L->in[first[b]++] = c;
-    for (int32_t b = L->bands; b > 0; b--) first[b] = first[b - 1];
-    first[0] = 0;
+    for (int32_t c = 0; c < count; c++) L->rows[c] = (uint32_t)L->cell[c].ymin | (uint32_t)L->cell[c].ymax << 16;
+    for (int32_t c = count; c < count + 4; c++) L->rows[c] = 65535u;
 }
 /* a triangle of the skin with so much smoke on it, spread evenly. how much of a node lies inside a side goes from none to all
  * of it over the width of the node, so of two cells that share a side the one has what the other has not. one that stands
@@ -728,8 +722,13 @@ static void fill(Plane *p, float ax, float ay, float bx, float by, float cx, flo
  * bright where it folds. a cell drawn out past a few cells of the chamber is no longer a sheet to the eye and is haze. */
 static void smoke(Light *L, int32_t band) {
     const Hide hide = hide_of(L); const float least = L->sharp;
-    for (int32_t e = L->first[band]; e < L->first[band + 1]; e++) {
-        const Cell *o = &L->cell[L->in[e]]; const int32_t i = o->i;
+    const i4 here = i4_set(band), low = i4_set(65535);
+    for (int32_t four = 0; four < L->cells; four += 4) {
+        const i4 r = i4_load((const int32_t *)(const void *)L->rows + four), on = (i4)((r & low) <= here) & (i4)((r >> 16) >= here);
+        if (!i4_any(on)) continue;
+    for (int32_t e = 0; e < 4; e++) {
+        if (!on[e]) continue;
+        const Cell *o = &L->cell[four + e]; const int32_t i = o->i;
         if (o->haze > 0.f) {
             const f4 g = L->lit[i] * f4_set(o->m);
             if (o->a > 0.f) lay(&L->lv[o->l], o->hx, o->hy, g * f4_set(o->a));
@@ -760,6 +759,7 @@ static void smoke(Light *L, int32_t band) {
                 for (int32_t r = 0; r < k1; r++) { const float u = ((float)r + 0.5f) * f1, X = ax + u * tx, Y = ay + u * ty; if (!o->behind || !hidden(&hide, X, Y)) lay(p, X, Y, g); }
             }
         }
+    }
     }
 }
 /* the smoke in the black gloss: a third of the parcels, three times each, on one coarse lattice */

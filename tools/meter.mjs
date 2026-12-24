@@ -18,7 +18,8 @@ if (!isMainThread) {                                                      // a l
   for (let n = 0; ;) { Atomics.wait(I, at, n); nap(); if (I[1]) process.exit(0); n = Atomics.load(I, at); if (at) own.law(n); else own.light(n); }
 }
 const root = resolve(dirname(fileURLToPath(import.meta.url)), ".."), [name, what, ...rest] = process.argv.slice(2), site = join(root, "site", name);
-const code = new WebAssembly.Module(readFileSync(join(site, readdirSync(site).find((f) => f.endsWith(".wasm"))))), c = new WebAssembly.Instance(code).exports;
+const code = new WebAssembly.Module(readFileSync(join(site, readdirSync(site).find((f) => f.endsWith(".wasm")))));
+let c = new WebAssembly.Instance(code).exports;
 
 // the law alone, in one instance
 let sight = 0;
@@ -52,6 +53,7 @@ else if (what === "link") {
   let bad = 0;
   for (const file of rest) {
     const [link, want] = readFileSync(file, "utf8").trim().split("\n"), s = new TextEncoder().encode(link);
+    c = new WebAssembly.Instance(code).exports;                          // a visitor comes to a page of his own
     c.cavity_open(64, 64, 16, 0, 64, 0);
     new Uint8Array(c.memory.buffer, c.cavity_link(), s.length).set(s);
     if (c.cavity_arrive(s.length)) throw new Error("the link does not open");

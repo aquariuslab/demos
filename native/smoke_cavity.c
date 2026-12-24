@@ -167,7 +167,7 @@ uint32_t law_audit(const void *world) {
         }
         bad += n != SMOKE_SLOTS || head[1] != (UINT32_C(0x3f800000) | SMOKE_SLOTS) || head[2] != (UINT32_C(0x3f800000) ^ fb) || head[3] != (UINT32_C(0x3f800000) ^ fo);
     }
-    return bad + (uint32_t)smoke_lost(SCRATCH(world));                                          /* and every grain of ash that is back on the rod came back as it left */
+    return bad + smoke_ash_held(&((const SmokeWorld *)world)->ash);                    /* and every grain of ash that is back on the rod came back as it left */
 }
 /* the chamber in 8, 64, 512 or 4,096 cells: how many parcels each holds, of those that move and came between two dates */
 void law_labels(const void *world, uint32_t labels_log2, int64_t after, int64_t before, uint32_t *counts) {

@@ -1,0 +1,11 @@
+#!/bin/bash
+# glean, as the stack holds it: the language of stack/glean on the lean beside it. --law prints a law's c, --seal says what its world is made of
+here="$(cd "$(dirname "$0")/.." && pwd)"
+LEAN="${LEAN:-lean}"
+make -s -C "$here" .build/lean/glean/speak.olean > /dev/null || exit 1
+export LEAN_PATH="$here/.build/lean"
+case "$1" in
+  --seal) shift; GLEAN_SEAL=1 exec "$LEAN" -DwarningAsError=true --run "$@";;
+  --law) shift; exec "$LEAN" -DwarningAsError=true --run "$@";;
+  *) exec "$LEAN" "$@";;
+esac

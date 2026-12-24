@@ -12,7 +12,7 @@
  *                           the same parcels over 4,096 cells is never lower by more than the coarsest accuracy of the dial
  *   meter dial N            N looks at each of the 32 settings against the law of the bins
  *   meter shot W H OUT D..  the surface at each date, as ppm. pD:N holds the button for N dates from date D, tT and uT turn
- *                           and tilt the lens */
+ *                           and tilt the lens, fX,Y>X,Y:D:N draws a finger from one place to another in N dates */
 #define _POSIX_C_SOURCE 200809L
 #include "cavity.h"
 #include "qbit.h"
@@ -221,6 +221,13 @@ int main(int argc, char **argv) {
             if (argv[i][0] == 'h') { cavity_order()->view[5] = atoi(argv[i] + 1); continue; }
             if (argv[i][0] == 'k') { at_date = atoi(argv[i] + 1); inputs_add(at_date, 24, 9000); continue; }
             if (argv[i][0] == 'p') { CavityHand h; at_date = atoi(argv[i] + 1); hand_new(&h, cavity_order()->view, 0, 0); h.w = (int32_t)W; h.h = (int32_t)H; h.open[0] = (int32_t)H / 14; h.open[1] = (int32_t)(H - H / 5); law_button(&h); at_date += atoi(strchr(argv[i], ':') + 1); h.phase = LAW_UP; h.date = at_date; law_button(&h); continue; }
+            if (argv[i][0] == 'f') {                                                  /* fX,Y>X,Y:D:N a finger from one place to another, held for N dates from date D */
+                CavityHand h; int x0, y0, x1, y1, d, n; if (sscanf(argv[i], "f%d,%d>%d,%d:%d:%d", &x0, &y0, &x1, &y1, &d, &n) != 6) return 1;
+                at_date = d; hand_new(&h, cavity_order()->view, x0, y0); h.w = (int32_t)W; h.h = (int32_t)H; h.open[0] = (int32_t)H / 14; h.open[1] = (int32_t)(H - H / 5);
+                printf("the finger meets %d\n", law_touch(&h) ? h.mode : -1); h.phase = LAW_HELD; h.held_ms = 200;
+                for (int32_t q = 0; q <= n; q++) { h.date = at_date = d + q; h.x = x0 + (x1 - x0) * q / (n ? n : 1); h.y = y0 + (y1 - y0) * q / (n ? n : 1); if (q == n) h.phase = LAW_UP; law_touch(&h); }
+                continue;
+            }
             double law = 0, light = 0;
             frame(atoi(argv[i]), 65536, &law, &light); law = 0; light = 0; cavity_order()->sight[0]++; frame(atoi(argv[i]) + 1, 65536, &law, &light);
             printf("date %s: law %.2f ms, light %.2f ms on one lane, %u of %u observers changed\n", argv[i], law, light, cavity_answer()->moved, W * H);

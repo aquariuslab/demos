@@ -42,5 +42,6 @@ typedef struct {
 
 void smoke_roll(SmokeRoll *r, uint64_t seed);
 void smoke_roll_skin(SmokeSkin *r, uint64_t seed);        /* the skin alone, for the law: the same pieces */
-int32_t smoke_ash_date(SmokeAsh *a, const SmokeSkin *s, const SmokePlan *p, int64_t t, int dir);
+void     smoke_ash_date(SmokeAsh *a, const SmokeSkin *s, const SmokePlan *p, int64_t t, int dir);
+uint32_t smoke_ash_held(const SmokeAsh *a);                                 /* what is on the rod holds nothing: how much of it does not stand so */
 #endif

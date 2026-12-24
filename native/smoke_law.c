@@ -35,6 +35,7 @@ enum { SX = SMOKE_NX + 4, SY = SMOKE_NY + 4, SZ = SMOKE_NZ + 4, PLANE = SX * SY,
 #define TWO_Z (2 * SMOKE_WZ)
 #define ONE UINT32_C(0x3f800000)
 #define RADIX UINT64_C(1000000000000000)
+enum { SMOKE_COMERS = 4096 };
 
 typedef struct { int32_t nx, ny, nz, sx, sy; int32_t *w[3], *p[3]; } Level;
 typedef struct { int32_t y0, y1, z0, z1, x0, x1; } Box;          /* x0 and x1 in eights */
@@ -46,11 +47,13 @@ typedef struct {
     int32_t dx[SMOKE_N], dy[SMOKE_N], dz[SMOKE_N], kx[SMOKE_N], ky[SMOKE_N], near_n[SMOKE_N], born[SMOKE_N], out[SMOKE_N];
     SmokePlan plan;
     SmokeKept kept;
-    SmokeSkin skin; int32_t skinned, lost;                                                  /* the pieces its ash comes in; grains that did not come back as they left */
+    SmokeSkin skin; int32_t skinned;                                                        /* the pieces its ash comes in */
     uint16_t heat[SMOKE_AGES];
     int32_t n[NODES], b[NODES], t1[NODES], t2[NODES];
     int32_t field[2][3][NODES + NODES / 4];
     Level lv[LV];
+    int32_t coming, comer[SMOKE_COMERS]; struct { int32_t at[3], spin[3]; } birth[SMOKE_COMERS];     /* who comes at a date, and where to */
+    struct { int32_t place[2], sign[3], lean[2], rise[2]; } turn;
     int32_t open_live, open_n, held[2], stale; int64_t walk_date;
     int32_t walk[SMOKE_N], walked; uint32_t bins[WALK_BINS + 1];    /* the parcels in the order of their cells, so a date walks the chamber once */
 } Scratch;
@@ -123,25 +126,6 @@ static void film_close(SmokeWorld *w, Scratch *s, int f, int32_t from, int32_t t
 
 /* ── what the paper and the lips give ──────────────────────────────────────────────────────────── */
 
-FN int32_t spun(int32_t v) { return v > SMOKE_SPIN ? v - SMOKE_SPINS : v < -SMOKE_SPIN ? v + SMOKE_SPINS : v; }
-
-/* the sites whose date this is leave the magazine for the paper's edge or for the breath, or go back */
-static void given(const SmokeWorld *w, Scratch *s, int32_t pull, int32_t first, int32_t end, int64_t t, int sign) {
-    if (first >= end) return;
-    SmokePose o;
-    smoke_pose(&s->plan, t, &o);
-    for (int32_t i = first; i < end; i++) {
-        int32_t at[3], spin[3];
-        smoke_birth(&s->plan, w->seed[0], i, pull, &o, t, at, spin);
-        for (int f = 0; f < 2; f++) {
-            s->x[f][i] = into(s->x[f][i] + sign * (at[0] - SMOKE_WX / 2), TWO_X);
-            s->y[f][i] = into(s->y[f][i] + sign * (at[1] - SMOKE_WX / 2), TWO_X);
-            s->z[f][i] = into(s->z[f][i] + sign * at[2], TWO_Z);
-            s->cx[f][i] = spun(s->cx[f][i] + sign * spin[0]); s->cy[f][i] = spun(s->cy[f][i] + sign * spin[1]); s->cz[f][i] = spun(s->cz[f][i] + sign * spin[2]);
-        }
-        if (sign > 0) s->walk[s->walked++] = i;
-    }
-}
 /* who comes into the chamber on a date: some from the paper, some from the lips */
 typedef struct { int32_t pull, first, end; } Group;
 static int32_t comers(const Scratch *s, int64_t t, Group g[4]) {
@@ -158,43 +142,31 @@ static int32_t comers(const Scratch *s, int64_t t, Group g[4]) {
     }
     return n;
 }
-static void gives(const SmokeWorld *w, Scratch *s, int64_t t, int sign) {
-    Group g[4];
+/* a look: the sites whose date this is, and how far each goes from its rest in the magazine */
+static void births(const SmokeWorld *w, Scratch *s, int64_t t) {
+    Group g[4]; SmokePose o;
     const int32_t n = comers(s, t, g);
-    for (int32_t i = 0; i < n; i++) given(w, s, g[i].pull, g[i].first, g[i].end, t, sign);
+    if (n) smoke_pose(&s->plan, t, &o);
+    s->coming = 0;
+    for (int32_t k = 0; k < n; k++) for (int32_t i = g[k].first; i < g[k].end && s->coming < SMOKE_COMERS; i++) {
+        const int32_t j = s->coming++;
+        s->comer[j] = i;
+        smoke_birth(&s->plan, w->seed[0], i, g[k].pull, &o, t, s->birth[j].at, s->birth[j].spin);
+        s->birth[j].at[0] -= SMOKE_WX / 2; s->birth[j].at[1] -= SMOKE_WX / 2;
+    }
 }
 
 /* ── the turn between the films ────────────────────────────────────────────────────────────────── */
 
-static void films_turn(Scratch *s, int64_t t, int dir) {
-    if (!(t & 1)) return;
-    static const uint8_t perm[6][3] = { { 0, 1, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 0, 2, 1 }, { 2, 1, 0 }, { 1, 0, 2 } };
+/* a look: the turn drawn from a date. a change of places and signs, then two lifted rotations of three shears each */
+static void turned(Scratch *s, int64_t t) {
+    static const uint8_t place[6][2] = { { 0, 1 }, { 1, 2 }, { 2, 2 }, { 0, 2 }, { 2, 1 }, { 1, 1 } };
     const uint64_t h = mix64((uint64_t)t ^ UINT64_C(0x5eed));
-    const uint8_t *pm = perm[(h & 0xffffu) % 6u];
-    int32_t sg[3], ta[2], sb[2];
-    for (int k = 0; k < 3; k++) sg[k] = (h >> (16 + k)) & 1u ? -1 : 1;
+    for (int k = 0; k < 2; k++) s->turn.place[k] = place[(h & 0xffffu) % 6u][k];
+    for (int k = 0; k < 3; k++) s->turn.sign[k] = (int32_t)(h >> (16 + k) & 1u);
     for (int k = 0; k < 2; k++) {                       /* tan(a/2) in 1/1024, and sin a = 2t/(1+t^2) */
-        ta[k] = (int32_t)(((h >> (20 + 9 * k)) & 511u) * 847u >> 9) - 423;
-        sb[k] = (2 * ta[k] * 1024) / 1024 * 1024 / (1024 + (ta[k] * ta[k]) / 1024);
-    }
-    const int32_t two[3] = { TWO_X, TWO_X, TWO_Z };
-    int32_t *a[3] = { s->x[0], s->y[0], s->z[0] }, *b[3] = { s->x[1], s->y[1], s->z[1] };
-    for (int32_t q = 0; q < s->walked; q++) {
-        const int32_t i = s->walk[q];
-        int32_t d[3], m[3], e[3];
-        for (int k = 0; k < 3; k++) { d[k] = apart(a[k][i], b[k][i], two[k]); m[k] = b[k][i] + halve(d[k]); }
-        if (dir > 0) {
-            for (int k = 0; k < 3; k++) e[k] = sg[k] * d[pm[k]];
-            e[0] -= s_round(e[1] * ta[0], 10); e[1] += s_round(e[0] * sb[0], 10); e[0] -= s_round(e[1] * ta[0], 10);
-            e[1] -= s_round(e[2] * ta[1], 10); e[2] += s_round(e[1] * sb[1], 10); e[1] -= s_round(e[2] * ta[1], 10);
-            for (int k = 0; k < 3; k++) d[k] = e[k];
-        } else {
-            for (int k = 0; k < 3; k++) e[k] = d[k];
-            e[1] += s_round(e[2] * ta[1], 10); e[2] -= s_round(e[1] * sb[1], 10); e[1] += s_round(e[2] * ta[1], 10);
-            e[0] += s_round(e[1] * ta[0], 10); e[1] -= s_round(e[0] * sb[0], 10); e[0] += s_round(e[1] * ta[0], 10);
-            for (int k = 0; k < 3; k++) d[pm[k]] = sg[k] * e[k];
-        }
-        for (int k = 0; k < 3; k++) { b[k][i] = into(m[k] - halve(d[k]), two[k]); a[k][i] = into(b[k][i] + d[k], two[k]); }
+        const int32_t a = (int32_t)(((h >> (20 + 9 * k)) & 511u) * 847u >> 9) - 423;
+        s->turn.lean[k] = a; s->turn.rise[k] = (2 * a * 1024) / 1024 * 1024 / (1024 + (a * a) / 1024);
     }
 }
 
@@ -368,11 +340,8 @@ static void walk_to(Scratch *s, int f, int64_t t, int dir) {
 }
 FN int32_t dithered(int32_t v, int n, uint32_t h) { return (v + (int32_t)(h & ((1u << n) - 1u))) >> n; }
 
-static void smoke_date(SmokeWorld *w, Scratch *s, int dir) {
-    const int64_t t = dir > 0 ? w->date : w->date - 1;                        /* the date entered, or undone */
-    const int r = (int)(t & 1), m = r ^ 1;                                    /* the film read, the film moved */
-    walk_to(s, r, t, dir);
-    if (dir > 0) gives(w, s, t, +1); else films_turn(s, t, -1);
+/* a look: the wind the smoke of film r makes, where each parcel stands in it */
+static void wind_of(Scratch *s, int r, int64_t t) {
     const int32_t live = s->walked;
     const int third = live > 0 && s->plan.pulls && t >= s->plan.pull[0].start; /* until a breath has come nothing turns about the upright */
     if (live > 0) {
@@ -482,16 +451,22 @@ static void smoke_date(SmokeWorld *w, Scratch *s, int dir) {
                 s->kx[i] += (int32_t)(my ^ mz ? -tx : tx); s->ky[i] += (int32_t)(mx ^ mz ? -ty : ty);
             }
         }
-        int32_t *MX = s->x[m], *MY = s->y[m], *MZ = s->z[m], *CX = s->cx[m], *CY = s->cy[m];
-        for (int32_t q = 0; q < live; q++) {
-            const int32_t i = s->walk[q];
-            MX[i] = into(MX[i] + dir * s->dx[i], TWO_X); MY[i] = into(MY[i] + dir * s->dy[i], TWO_X); MZ[i] = into(MZ[i] + dir * s->dz[i], TWO_Z);
-            CX[i] = spun(CX[i] + dir * s->kx[i]); CY[i] = spun(CY[i] + dir * s->ky[i]);
-        }
     }
-    if (dir > 0) films_turn(s, t, +1);
-    else gives(w, s, t, -1);
-    s->lost += smoke_ash_date(&w->ash, &s->skin, &s->plan, t, dir);
+}
+
+/* the law itself is written in glean, once and forward: law/smoke_films.lean. this is how it is said in c, out and back */
+#include "smoke_films.inc"
+
+static void smoke_date(SmokeWorld *w, Scratch *s, int dir) {
+    const int64_t t = dir > 0 ? w->date : w->date - 1;                        /* the date entered, or undone */
+    walk_to(s, (int)(t & 1), t, dir);
+    if (dir > 0) {
+        Group g[4];
+        const int32_t n = comers(s, t, g);
+        for (int32_t k = 0; k < n; k++) for (int32_t i = g[k].first; i < g[k].end; i++) s->walk[s->walked++] = i;
+        films_date(w, s, t);
+    } else films_date_back(w, s, t);
+    smoke_ash_date(&w->ash, &s->skin, &s->plan, t, dir);
     w->date += dir;
 }
 
@@ -556,7 +531,7 @@ void smoke_arrive(SmokeWorld *w, void *scratch, const uint64_t seed[2]) {
         }
     }
     for (int f = 0; f < 2; f++) film_close(w, s, f, 0, SMOKE_REGISTERS);
-    s->open_live = 0; s->open_n = 0; s->lost = 0; s->kept.room = 0; s->kept.at = INT64_MIN;
+    s->open_live = 0; s->open_n = 0; s->kept.room = 0; s->kept.at = INT64_MIN;
     if (!s->skinned) { smoke_roll_skin(&s->skin, seed[0]); s->skinned = 1; }
     smoke_ash_new(&w->ash);
 }
@@ -571,7 +546,6 @@ int32_t smoke_place(const void *scratch, int32_t i, int32_t at[3]) {
 }
 const int32_t *smoke_density(const void *scratch) { return ((const Scratch *)scratch)->n; }
 int32_t smoke_live(const void *scratch) { return ((const Scratch *)scratch)->open_live; }
-int32_t smoke_lost(const void *scratch) { return ((const Scratch *)scratch)->lost; }
 SmokeKept *smoke_kept(const void *scratch) { return (SmokeKept *)(uintptr_t)&((const Scratch *)scratch)->kept; }
 void smoke_stats(const void *scratch, int32_t out[6]) {
     const Scratch *s = (const Scratch *)scratch;

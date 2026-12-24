@@ -20,9 +20,10 @@ five reversible interactive instruments built on softspace, consolidated in one 
 
 ```text
 demos/
-├─ native/  the cavity in c11, and the law and light of each instrument that lives in it
+├─ law/     what happens from one date to the next, written once and forward in glean
+├─ native/  the cavity in c11, and the looks and the light of each instrument that lives in it
 ├─ cut/     the page: bytes in, bytes out
-├─ stack/   liquidlight, softshell, softpoint, qbit and pbit, byte for byte at the commits in stack.lock
+├─ stack/   liquidlight, softshell, softpoint, glean, qbit and pbit, byte for byte at the commits in stack.lock
 ├─ proofs/  lean 4.35.0
 ├─ tools/   the build and the meter
 ├─ site/    what is served
@@ -37,8 +38,9 @@ demos/
 
 smoke is one zero-import `wasm32-simd128` module of `165,951` bytes, one lane script of `7,683` bytes and one document of `21,332` bytes with its typeface in it: `194,966` bytes in all. the module is instantiated once for the glass and once in each lane. one lane holds the world and steps it, two to ten hold the light, one thread holds the glass, and the page writes where the fingers are and copies letters out. there is no shader, no mesh, no second renderer and no stored past. everything that is seen is matter in contact with other matter, and the line at the top counts it.
 
-- **the law** (`native/smoke_law.c`) is integers. the smoke is `65,024` parcels in two films, `512` qbit registers, `2,097,152` bytes. a parcel is one flipped site among `10^30` in each film, with all three components of the air it turns. a date reads one film and moves the other by the wind it finds there, so the date is undone by reading the same film again. no past is stored: the way back is the same registers under the inverse of the same law. a parcel moves for `1,500` dates and then rests where it is. it is asked nothing more and costs nothing more, and on the way back it goes on from there.
-- **the ash** (`native/smoke_ash.c`) falls in `531` pieces of skin and `68` lumps of leaf, each of three grains held together. gravity, momentum and the air act on it, and the friction is exact: a speed and the heat it leaves behind go through one exchange of whole numbers that has an inverse, so nothing is erased and every piece climbs back onto the rod it left (`friction_returns`, `friction_erases_nothing`).
+- **the law** (`law/smoke_films.lean`, `law/smoke_ash.lean`) is written in [glean](https://git.colony.technology/glean), once and forward. glean makes the way back, holds the proof that it returns and prints both as c, `native/*.inc`. no way back is written by hand anywhere. everything it asks of the world on the way is a look, a function in c that changes nothing.
+- **the smoke** (`native/smoke_law.c`) is integers. it is `65,024` parcels in two films, `512` qbit registers, `2,097,152` bytes. a parcel is one flipped site among `10^30` in each film, with all three components of the air it turns. a date reads one film and moves the other by the wind it finds there, so the date is undone by reading the same film again. no past is stored: the way back is the same registers under the inverse of the same law. a parcel moves for `1,500` dates and then rests where it is. it is asked nothing more and costs nothing more, and on the way back it goes on from there.
+- **the ash** (`native/smoke_ash.c`) falls in `531` pieces of skin and `68` lumps of leaf, each of three grains held together. gravity, momentum and the air act on it, and the friction is exact: a speed and the heat it leaves behind trade digits, so nothing is erased and every piece climbs back onto the rod it left (`friction_returns`, `friction_erases_nothing`).
 - **the cigarette** (`native/smoke_roll.c`) is rolled once, by contact. the paper is fibre laid on fibre, each resting on those already there. the leaf is cut into `260` shreds that push each other aside until none stands in another. the filter is `12,000` filaments that never cross. the skin of ash is the same paper, shrunk on what it is glued to until its bonds tear. its parts rest on each other at `2,966,186` points.
 - **the table** is black feldspar: `65,536` crystals that grew from their seeds until each met its neighbours. where the planes inside one of them turn a lamp to the lens, the whole crystal lights up.
 - **the glass** (`native/grain.h`, `native/smoke_body.c`, `native/smoke_light.c`) has one observer for every pixel of the screen, up to `8,294,400`. each asks at four places in itself which grain is nearest, and a grain works out its light once, when the first observer sees it. the glass is cut into bands of `64` rows and a lane that is free takes the next one, so a fast core draws more of them than a slow one. a frame is closed when all of its bands are drawn, whoever drew them, so a lane that comes late holds nobody up, and where a frame asks nothing new no lane wakes. a frame stands between two dates and is shown at the pace of the screen, `120` times a second where the screen can. an observer whose light has not changed by a quarter of a step is not asked, so each goes at its own rate and most of them rest.
@@ -47,7 +49,7 @@ smoke is one zero-import `wasm32-simd128` module of `165,951` bytes, one lane sc
 - **the visit** is one register of at most `5,465` characters. opened anywhere, it stands on the same digest, and a link with one flipped bit is refused. it is written when it is asked for, and the address stays the address.
 - **the dial** reads the shannon entropy of the smoke over `8` to `4,096` cells, to `1/32` down to `1/4,096` of a bit, and shows beside it the least number of looks the reading costs: `√(N/ε) + (ln N)/ε`, theorem 4 of [hyper-organization via bijective abilitesophi](https://github.com/lmtlssss/math/tree/main/mathematics/discrete-mathematics/hyper-organization-via-bijective-abilitesophi).
 
-`make verify` checks the stack against its lock, the `33` theorems of `proofs/lean/cards/smoke/model.lean`, and:
+`make verify` checks the stack against its lock, the `33` theorems of `proofs/lean/cards/smoke/model.lean`, that both laws lose nothing and that the c in the tree is what they say, and:
 
 | gate | result |
 |---|---|
@@ -61,6 +63,16 @@ smoke is one zero-import `wasm32-simd128` module of `165,951` bytes, one lane sc
 | the same with four lanes in threads of their own that fall asleep at random, in the middle of a frame too, eight times over | the same bytes on the glass in every frame |
 | entropy over `4,096` cells, dates `1,000` to `8,000` | rises from `7.8766` to `8.8266` bits. the same parcels `32` dates later hold more of it at `863` of `872` dates, and at most `0.0129` of a bit less at the others |
 | `200,000` looks at each of `32` settings of the dial | largest gap from the law of its bins `0.0015` |
+
+## the graph
+
+`graph.json` holds every action of the six instruments, smoke, beach, brot, fluid, water and mountain, as a node: what it does, what it needs, the theorems it stands on, what it erases at the boundary, what is measured of it, and its gate. erasure is proved and stays at the boundary. rates are measured and stand in their own column.
+
+```sh
+make graph
+```
+
+this takes every gate and prints [GRAPH.md](GRAPH.md). no node says that it is done. a node passes when its gate passes on the files as they stand and everything it needs has passed.
 
 ## license
 

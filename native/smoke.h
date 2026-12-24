@@ -81,7 +81,6 @@ void     smoke_lean(const SmokePlan *p, const SmokeAsh *a, int64_t t, int32_t ou
 void     smoke_ash_new(SmokeAsh *a);
 typedef struct { uint32_t pose; int32_t salt, room; int64_t at; float of[12]; } SmokeKept;      /* what the last sight said of the room and of the coal */
 SmokeKept *smoke_kept(const void *scratch);
-int32_t  smoke_lost(const void *scratch);                                 /* grains of ash that did not come back as they left */
 
 /* ── the law ───────────────────────────────────────────────────────────────────────────────────── */
 
