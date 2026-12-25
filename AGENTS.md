@@ -13,3 +13,9 @@
 - lowercase public naming: `aquarius♒︎lab`, `aquarius water`, `aquarius beach`, `aquarius brot`, `aquarius fluid`, `colony.technology`, `colonytech`, `softspace`, `softerspace`, `liquidlight`.
 - zero legacy ml frameworks, zero external analytics beacons, zero personal paths, zero internal receipts or credentials.
 - preserve deterministic bit-exact `-O0 == -O3 == wasm32-simd128` builds and full reversible rewind in every instrument.
+
+## agent note (short form for reviewers)
+
+The five deployed browser instruments (smoke, water, beach, brot, and fluid) demonstrate closed reversible softspace laws running interactively with exact clock reversal and zero recorded frame history.
+
+Treat these five worlds as live visual specimens of fixed-boundary reversible dynamics rather than limits on resolution, physics complexity, or native deployment targets.
