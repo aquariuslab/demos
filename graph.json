@@ -1,7 +1,7 @@
 {
  "schema": "glean.graph.v1",
  "name": "six instruments, one boundary",
- "says": "smoke, beach, brot, fluid, water and mountain exist to show one thing at its full size: a reversible program of any depth, run through one fixed boundary. an instrument is one nested world written in glean. its cursor, scalars and pairs within 4,096 bytes, is all it keeps. worlds within it are reached through the same cursor, kept once where they are equal and nowhere where they are at rest. a date is crossed on its rungs. every action is a law, its way back is printed from it, and one engine carries it as an instruction through one pbit bank and one qbit page. this graph fixes all of that before anything is built: which laws a world has, what each is given, which entry of the boundary does it, what crosses the boundary, and the gate that says so. everything else is the builder's: the numbers, the fns, the registers a world gives itself inside its 4,096 bytes, how fine the grain is and how true the light. erasure is proved and stays at the boundary. rates are measured and stand in their own column. the two are never added. no node says that it is done: the tool works that out from the files as they stand.",
+ "says": "smoke, beach, brot, fluid, water and mountain exist to show one thing at its full size: a reversible program of any depth, run through one fixed boundary. an instrument is one nested world written in glean. its cursor, scalars and pairs within 4,096 bytes, is all it keeps. worlds within it are reached through the same cursor, kept once where they are equal and nowhere where they are at rest. everything seen is a contact particle with an address: no field is kept, no surface is drawn and no mesh is laid. a date is crossed on its rungs. every action is a law, its way back is printed from it, and one engine carries it as an instruction through one pbit bank and one qbit page. this graph fixes all of that before anything is built: which laws a world has, what each is given, which entry of the boundary does it, what crosses the boundary, and the gate that says so. everything else is the builder's: the numbers, the fns, the registers a world gives itself inside its 4,096 bytes, how fine the grain is and how true the light. erasure is proved and stays at the boundary. rates are measured and stand in their own column. the two are never added. no node says that it is done: the tool works that out from the files as they stand.",
  "theorems": {
   "a0": "contraction of a flow. a reduced law exists on what an observer keeps exactly when the look respects the flow, and then the look after n steps is n reduced steps after the look. a finite boundary bounds what is kept (aquarius 2.2.0, theorem a0)",
   "a1-a5": "a closed ellipsoid circulation solves the steady flow at every viscosity. each turn contracts to a circle with its own period, and with swirl it is a linear flow on a torus: a closed form at every time (theorems a1 to a5)",
@@ -24,9 +24,9 @@
   "glean.rotor": "a register turned by the same amount at every date lifts, is at any date in those rungs, and comes back (glean, protocol.lean)",
   "glean.sight": "where what an observer keeps has a law of its own, n steps of the world and then the look is the look and then n steps of what he keeps (glean, protocol.lean)",
   "glean.cursor": "a nested world is a cursor: every register is a scalar or the two children of a split, all of it fits in 4,096 bytes, and the c glean prints asserts the same (glean, step.lean, cursor_bound)",
-  "qbit.program": "at every depth, for every state and every finite list of operations with two-sided inverses, the nested run reads the same at every address as the flat one, and the program followed by its adjoint, in either order, returns the state (qbit, nested/proofs/Universal.lean, nested_program)",
-  "qbit.nest": "a skipped site has a zero high branch and a shared site one child for both. reading, acting and undoing on that form agree with the full tree at every depth (qbit, nested/proofs/Nest.lean)",
-  "qbit.butterfly": "sum and difference at a split are exact on integers and come back, with every phase an eighth of a turn (qbit, nested/proofs/Butterfly.lean)",
+  "qbit.program": "at every depth, for every state and every finite list of operations with two-sided inverses, the nested run reads the same at every address as the flat one, and the program followed by its adjoint, in either order, returns the state (qbit, nested/proofs/universal.lean, nested_program)",
+  "qbit.nest": "a skipped site has a zero high branch and a shared site one child for both. reading, acting and undoing on that form agree with the full tree at every depth (qbit, nested/proofs/nest.lean)",
+  "qbit.butterfly": "sum and difference at a split are exact on integers and come back, with every phase an eighth of a turn (qbit, nested/proofs/butterfly.lean)",
   "pbit.window": "a stream of any length passes through one bank a window at a time. every word keeps its absolute address in either direction, and writes that can each be undone unwind from the end (pbit, proofs/lean/pbit_window.lean)",
   "revertere": "a word and its way back, the word read from its end with every sign turned, make a sentence that leaves every place as it was. theorems r0 to r11 are the grammar of glean, checked in lean 4 on propext and quot.sound at most (revertere harmonia 1.1.0, zenodo 25614284)"
  },
@@ -138,7 +138,7 @@
    "gate": {
     "pinned": {
      "stack/glean/speak.lean": "a09c026d5118a96bbcf2c841d5c2b6d484d134cff5bce2a6d2798cf90cab6c06",
-     "stack/glean/graph.py": "35426333bbcd09bfb91d8e37187fcd3f2a01b843b34c65962db7f35e60f649f7"
+     "stack/glean/graph.py": "b8e742df03da98a5b1a64f9f3dba29a22d448aa9018196b22deb1052e7eaac53"
     }
    }
   },
@@ -286,7 +286,7 @@
    ],
    "erases": "0 bits at any depth",
    "gate": {
-    "theorem": "stack/qbit/nested/proofs/Universal.lean",
+    "theorem": "stack/qbit/nested/proofs/universal.lean",
     "names": [
      "Universal.nested_program",
      "Universal.read_run",
@@ -308,7 +308,7 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "theorem": "stack/qbit/nested/proofs/Nest.lean",
+    "theorem": "stack/qbit/nested/proofs/nest.lean",
     "names": [
      "Nest.sharing",
      "Nest.absent_high",
@@ -327,7 +327,7 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "theorem": "stack/qbit/nested/proofs/Butterfly.lean",
+    "theorem": "stack/qbit/nested/proofs/butterfly.lean",
     "names": [
      "Butterfly.backward_forward",
      "Butterfly.forward_backward",
@@ -668,7 +668,7 @@
   {
    "id": "o.pixel",
    "of": "boundary",
-   "does": "a pixel is what one observer leaves in lit: red, green, blue and full cover in 32 bits, as the screen takes them. lit is empty again before the next observer looks",
+   "does": "a pixel is what one observer leaves in lit: its colour in 32 bits as the screen takes them, and above it how many particles its ray met. lit is empty again before the next observer looks",
    "needs": [
     "o.root"
    ],
@@ -683,7 +683,7 @@
      "-s",
      "boundary.pixel"
     ],
-    "says": "^boundary: a pixel out is 32 bits of lit, and lit was empty before each of [0-9]+ observers$"
+    "says": "^boundary: a pixel out is 32 bits of colour and a count of particles met, and lit was empty before each of [0-9]+ observers$"
    }
   },
   {
@@ -771,6 +771,28 @@
      "boundary.silicon"
     ],
     "says": "^boundary: [0-9]+ bytes on silicon: a page of 4096, a bank of 237600, a cursor of [0-9]+ and [0-9]+ worlds kept$"
+   }
+  },
+  {
+   "id": "o.contact",
+   "of": "boundary",
+   "does": "contact points are counted and never estimated: the particles the observers of a frame met, summed",
+   "needs": [
+    "o.pixel"
+   ],
+   "by": [
+    "a24",
+    "ledger"
+   ],
+   "erases": "one number out",
+   "measures": "contact points a frame",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.contact"
+    ],
+    "says": "^boundary: [0-9,]+ contact points a frame, the sum of what [0-9]+ observers met$"
    }
   },
   {
@@ -994,15 +1016,21 @@
    ],
    "erases": "0 bits; every byte is a register's",
    "measures": "bytes of cursor",
-   "gate": {
-    "run": [
-     "python3",
-     "tools/world.py",
-     "smoke",
-     "world"
-    ],
-    "says": "^smoke: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
-   }
+   "gate": [
+    {
+     "seal": "law/smoke.lean",
+     "nested": true
+    },
+    {
+     "run": [
+      "python3",
+      "tools/world.py",
+      "smoke",
+      "world"
+     ],
+     "says": "^smoke: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
+    }
+   ]
   },
   {
    "id": "s.registers",
@@ -1410,7 +1438,7 @@
   {
    "id": "s.button",
    "of": "smoke",
-   "does": "the button is in the picture: drawn where the hand will find it, and lit while it is held",
+   "does": "the button is in the picture, made of grains like the rod: set where the hand will find it, and lit while it is held",
    "needs": [
     "s.world"
    ],
@@ -1714,6 +1742,30 @@
      "smoke.seen"
     ],
     "says": "^smoke: [0-9]+ bands out, [0-9]+ squares asked and the line told, 0 bytes of the world moved$"
+   }
+  },
+  {
+   "id": "s.matter",
+   "of": "smoke",
+   "does": "everything seen is a contact particle with an address. every observer's ray ends on particles and counts them. none ends on a surface with nothing under it, and no field, lattice or mesh is kept",
+   "needs": [
+    "s.seen",
+    "s.sight"
+   ],
+   "by": [
+    "a0",
+    "a23",
+    "a24"
+   ],
+   "erases": "one band of pixels out",
+   "measures": "particles met a frame",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "smoke.matter"
+    ],
+    "says": "^smoke: [0-9]+ observers met [0-9,]+ particles and 0 met none$"
    }
   },
   {
@@ -2024,6 +2076,7 @@
    "needs": [
     "s.true",
     "s.seen",
+    "s.matter",
     "s.fixed",
     "s.rest",
     "s.within",
@@ -2036,6 +2089,7 @@
     "o.tick",
     "o.ask",
     "o.silicon",
+    "o.contact",
     "o.line",
     "o.blind",
     "o.raw",
@@ -2075,15 +2129,21 @@
    ],
    "erases": "0 bits; every byte is a register's",
    "measures": "bytes of cursor",
-   "gate": {
-    "run": [
-     "python3",
-     "tools/world.py",
-     "beach",
-     "world"
-    ],
-    "says": "^beach: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
-   }
+   "gate": [
+    {
+     "seal": "law/beach.lean",
+     "nested": true
+    },
+    {
+     "run": [
+      "python3",
+      "tools/world.py",
+      "beach",
+      "world"
+     ],
+     "says": "^beach: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
+    }
+   ]
   },
   {
    "id": "b.registers",
@@ -2167,7 +2227,7 @@
   {
    "id": "b.sea",
    "of": "beach",
-   "does": "the sea is a ring of wave trains, each a rotation at its own rate",
+   "does": "the sea is a ring of wave trains, each a rotation at its own rate, and every parcel of water turns with them",
    "needs": [
     "b.world",
     "b.rungs"
@@ -2388,15 +2448,16 @@
    }
   },
   {
-   "id": "b.swell",
+   "id": "b.parcel",
    "of": "beach",
-   "does": "the height of the sea at a place and a date: the trains, summed",
+   "does": "the sea is parcels of water, each an address. a train passing turns each one on a closed orbit, smaller the deeper it lies. no parcel overlaps another and none leaves a gap",
    "needs": [
     "b.world"
    ],
    "by": [
     "a9,a16,a17",
-    "a22b,a26"
+    "a1-a5",
+    "a14,a15,a22a"
    ],
    "erases": "0 bits",
    "gate": {
@@ -2405,15 +2466,15 @@
      "tools/world.py",
      "beach",
      "fn",
-     "swell"
+     "place"
     ],
-    "says": "^beach: swell is a fn of the world: worked out, kept nowhere$"
+    "says": "^beach: place is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
    "id": "b.break",
    "of": "beach",
-   "does": "a swell that outgrows its depth breaks. where it has, and what overflows into the sheet, is worked out exactly",
+   "does": "where the parcels at a crest outrun the wave under them, it breaks: each flies its own arc and falls into the sheet",
    "needs": [
     "b.world"
    ],
@@ -2436,7 +2497,7 @@
   {
    "id": "b.sheet",
    "of": "beach",
-   "does": "the sheet runs up the sand with all of its friction and drains back out while the next ones break",
+   "does": "the sheet is the parcels that run up the sand, each rubbing on the grains under it, and drain back out while the next ones break",
    "needs": [
     "b.world"
    ],
@@ -2506,7 +2567,7 @@
   {
    "id": "b.wet",
    "of": "beach",
-   "does": "water darkens the sand it has covered, and the sand drains at its own rate",
+   "does": "water darkens the sand it has covered: parcels left between the grains, draining at their own rate",
    "needs": [
     "b.world"
    ],
@@ -2552,7 +2613,7 @@
   {
    "id": "b.wear",
    "of": "beach",
-   "does": "the sea wears what it reaches: how much of a castle is gone follows from how often the sheet has come to it",
+   "does": "the sea wears what it reaches: a parcel that runs over a grain of the castle can carry it off, and how many are gone follows from how often the sheet has come",
    "needs": [
     "b.world"
    ],
@@ -2575,11 +2636,11 @@
   {
    "id": "b.sight",
    "of": "beach",
-   "does": "every pixel is an observer: sea, sheet, foam, sand and castle are asked for where its ray meets them, and nowhere else",
+   "does": "every pixel is an observer: parcels of sea, bubbles of foam and grains of sand and castle are met where its ray meets them, and nowhere else",
    "needs": [
     "b.world",
     "b.registers",
-    "b.swell",
+    "b.parcel",
     "b.break",
     "b.sheet",
     "b.foam",
@@ -2750,7 +2811,7 @@
    "does": "native/beach.inc is, byte for byte, what the law prints today",
    "needs": [
     "b.laws",
-    "b.swell",
+    "b.parcel",
     "b.break",
     "b.sheet",
     "b.foam",
@@ -2836,6 +2897,30 @@
      "beach.seen"
     ],
     "says": "^beach: [0-9]+ bands out, [0-9]+ squares asked and the line told, 0 bytes of the world moved$"
+   }
+  },
+  {
+   "id": "b.matter",
+   "of": "beach",
+   "does": "everything seen is a contact particle with an address. every observer's ray ends on particles and counts them. none ends on a surface with nothing under it, and no field, lattice or mesh is kept",
+   "needs": [
+    "b.seen",
+    "b.sight"
+   ],
+   "by": [
+    "a0",
+    "a23",
+    "a24"
+   ],
+   "erases": "one band of pixels out",
+   "measures": "particles met a frame",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "beach.matter"
+    ],
+    "says": "^beach: [0-9]+ observers met [0-9,]+ particles and 0 met none$"
    }
   },
   {
@@ -3124,6 +3209,7 @@
    "needs": [
     "b.true",
     "b.seen",
+    "b.matter",
     "b.fixed",
     "b.rest",
     "b.within",
@@ -3135,6 +3221,7 @@
     "o.tick",
     "o.ask",
     "o.silicon",
+    "o.contact",
     "o.line",
     "o.blind",
     "o.raw",
@@ -3174,15 +3261,21 @@
    ],
    "erases": "0 bits; every byte is a register's",
    "measures": "bytes of cursor",
-   "gate": {
-    "run": [
-     "python3",
-     "tools/world.py",
-     "brot",
-     "world"
-    ],
-    "says": "^brot: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
-   }
+   "gate": [
+    {
+     "seal": "law/brot.lean",
+     "nested": true
+    },
+    {
+     "run": [
+      "python3",
+      "tools/world.py",
+      "brot",
+      "world"
+     ],
+     "says": "^brot: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
+    }
+   ]
   },
   {
    "id": "r.registers",
@@ -3785,6 +3878,30 @@
    }
   },
   {
+   "id": "r.matter",
+   "of": "brot",
+   "does": "everything seen is a contact particle with an address. every observer's ray ends on particles and counts them. none ends on a surface with nothing under it, and no field, lattice or mesh is kept",
+   "needs": [
+    "r.seen",
+    "r.sight"
+   ],
+   "by": [
+    "a0",
+    "a23",
+    "a24"
+   ],
+   "erases": "one band of pixels out",
+   "measures": "particles met a frame",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "brot.matter"
+    ],
+    "says": "^brot: [0-9]+ observers met [0-9,]+ particles and 0 met none$"
+   }
+  },
+  {
    "id": "r.ladder",
    "of": "brot",
    "does": "dates crossed at once are the same dates walked one by one",
@@ -4093,6 +4210,7 @@
    "needs": [
     "r.true",
     "r.seen",
+    "r.matter",
     "r.fixed",
     "r.rest",
     "r.within",
@@ -4105,6 +4223,7 @@
     "o.tick",
     "o.ask",
     "o.silicon",
+    "o.contact",
     "o.line",
     "o.blind",
     "o.raw",
@@ -4144,15 +4263,21 @@
    ],
    "erases": "0 bits; every byte is a register's",
    "measures": "bytes of cursor",
-   "gate": {
-    "run": [
-     "python3",
-     "tools/world.py",
-     "fluid",
-     "world"
-    ],
-    "says": "^fluid: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
-   }
+   "gate": [
+    {
+     "seal": "law/fluid.lean",
+     "nested": true
+    },
+    {
+     "run": [
+      "python3",
+      "tools/world.py",
+      "fluid",
+      "world"
+     ],
+     "says": "^fluid: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
+    }
+   ]
   },
   {
    "id": "f.registers",
@@ -4664,6 +4789,30 @@
    }
   },
   {
+   "id": "f.matter",
+   "of": "fluid",
+   "does": "everything seen is a contact particle with an address. every observer's ray ends on particles and counts them. none ends on a surface with nothing under it, and no field, lattice or mesh is kept",
+   "needs": [
+    "f.seen",
+    "f.sight"
+   ],
+   "by": [
+    "a0",
+    "a23",
+    "a24"
+   ],
+   "erases": "one band of pixels out",
+   "measures": "particles met a frame",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "fluid.matter"
+    ],
+    "says": "^fluid: [0-9]+ observers met [0-9,]+ particles and 0 met none$"
+   }
+  },
+  {
    "id": "f.ladder",
    "of": "fluid",
    "does": "dates crossed at once are the same dates walked one by one",
@@ -4949,6 +5098,7 @@
    "needs": [
     "f.true",
     "f.seen",
+    "f.matter",
     "f.fixed",
     "f.rest",
     "f.within",
@@ -4960,6 +5110,7 @@
     "o.tick",
     "o.ask",
     "o.silicon",
+    "o.contact",
     "o.line",
     "o.blind",
     "o.raw",
@@ -4999,15 +5150,21 @@
    ],
    "erases": "0 bits; every byte is a register's",
    "measures": "bytes of cursor",
-   "gate": {
-    "run": [
-     "python3",
-     "tools/world.py",
-     "water",
-     "world"
-    ],
-    "says": "^water: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
-   }
+   "gate": [
+    {
+     "seal": "law/water.lean",
+     "nested": true
+    },
+    {
+     "run": [
+      "python3",
+      "tools/world.py",
+      "water",
+      "world"
+     ],
+     "says": "^water: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
+    }
+   ]
   },
   {
    "id": "w.registers",
@@ -5062,7 +5219,7 @@
   {
    "id": "w.rungs",
    "of": "water",
-   "does": "any date of the surface is as many rungs away as it has ones",
+   "does": "any date of the water is as many rungs away as it has ones",
    "needs": [
     "w.world",
     "w.registers"
@@ -5119,7 +5276,7 @@
   {
    "id": "w.hand",
    "of": "water",
-   "does": "a finger set down dips, dragged it leaves a wake, and lifted where it landed it lets a drop fall",
+   "does": "a finger set down dips, dragged it leaves a wake, lifted where it landed it lets a drop fall, and two fingers bring the eye nearer or take it back",
    "needs": [
     "w.world",
     "w.registers"
@@ -5148,7 +5305,7 @@
   {
    "id": "w.dip",
    "of": "water",
-   "does": "a finger set down begins a ring at its date",
+   "does": "a finger set down pushes the parcels under it aside and begins a ring at its date",
    "needs": [
     "w.world",
     "w.hand"
@@ -5176,7 +5333,7 @@
   {
    "id": "w.wake",
    "of": "water",
-   "does": "a finger dragged leaves a wake behind it",
+   "does": "a finger dragged parts the parcels ahead of it and leaves a wake behind",
    "needs": [
     "w.world",
     "w.hand"
@@ -5203,7 +5360,7 @@
   {
    "id": "w.drop",
    "of": "water",
-   "does": "a drop falls where the finger was lifted: it rings, and rebounds a moment later",
+   "does": "a drop falls where the finger was lifted: a bead of parcels that lands, throws a crown up and rebounds",
    "needs": [
     "w.world",
     "w.hand"
@@ -5229,15 +5386,91 @@
    }
   },
   {
-   "id": "w.read",
+   "id": "w.near",
    "of": "water",
-   "does": "the height of the surface over a point: the rings passing it, summed on the carrier. where they meet they add and cancel",
+   "does": "two fingers bring the eye nearer the water or take it back. the parcels seen are the ones a pixel wide",
+   "needs": [
+    "w.world",
+    "w.hand"
+   ],
+   "by": [
+    "glean.rotor",
+    "softerspace"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "law",
+     "pinches",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^water: pinches\\(x, y\\) is a law of the world, done by touches$"
+   }
+  },
+  {
+   "id": "w.parcel",
+   "of": "water",
+   "does": "the water is a nest of parcels: every parcel is an address, the half of the half of the pool it is. at rest it lies at its address and is kept nowhere",
    "needs": [
     "w.world"
    ],
    "by": [
-    "a22b,a26",
+    "a23",
+    "a0",
+    "glean.nest"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "fn",
+     "home"
+    ],
+    "says": "^water: home is a fn of the world: worked out, kept nowhere$"
+   }
+  },
+  {
+   "id": "w.orbit",
+   "of": "water",
+   "does": "a ring passing turns every parcel on a closed orbit of its own: smaller the deeper it lies, the farther the ring has spread and the longer it has run. what the ring loses is heat, and the heat keeps the digits",
+   "needs": [
+    "w.world"
+   ],
+   "by": [
+    "a1-a5",
     "a9,a16,a17",
+    "glean.returns"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "fn",
+     "orbit"
+    ],
+    "says": "^water: orbit is a fn of the world: worked out, kept nowhere$"
+   }
+  },
+  {
+   "id": "w.place",
+   "of": "water",
+   "does": "where a parcel is at a date: its address, moved by every orbit it is on. where rings meet, the orbits add and cancel. no parcel overlaps another and none leaves a gap",
+   "needs": [
+    "w.world"
+   ],
+   "by": [
+    "a14,a15,a22a",
+    "a24",
     "qbit.butterfly"
    ],
    "erases": "0 bits",
@@ -5247,20 +5480,87 @@
      "tools/world.py",
      "water",
      "fn",
-     "height"
+     "place"
     ],
-    "says": "^water: height is a fn of the world: worked out, kept nowhere$"
+    "says": "^water: place is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
-   "id": "w.fade",
+   "id": "w.meet",
    "of": "water",
-   "does": "a ring thins as it spreads and dies into heat: what is left of it follows from how far it has gone",
+   "does": "which parcel a ray meets first: the one whose place is under it",
    "needs": [
     "w.world"
    ],
    "by": [
-    "glean.returns",
+    "a0",
+    "glean.sight"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "fn",
+     "meets"
+    ],
+    "says": "^water: meets is a fn of the world: worked out, kept nowhere$"
+   }
+  },
+  {
+   "id": "w.skin",
+   "of": "water",
+   "does": "the surface is the parcels that have none above them. each turns a face to the light, set by where its neighbours stand",
+   "needs": [
+    "w.world"
+   ],
+   "by": [
+    "a22b,a26"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "fn",
+     "facet"
+    ],
+    "says": "^water: facet is a fn of the world: worked out, kept nowhere$"
+   }
+  },
+  {
+   "id": "w.bend",
+   "of": "water",
+   "does": "a ray bends where it enters a parcel, by the face the parcel turns to it",
+   "needs": [
+    "w.world"
+   ],
+   "by": [
+    "a22b,a26"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "fn",
+     "bent"
+    ],
+    "says": "^water: bent is a fn of the world: worked out, kept nowhere$"
+   }
+  },
+  {
+   "id": "w.crown",
+   "of": "water",
+   "does": "what a drop throws up is parcels: each flies its own arc under its weight and falls back in",
+   "needs": [
+    "w.world"
+   ],
+   "by": [
+    "a10-a13",
     "a24"
    ],
    "erases": "0 bits",
@@ -5270,9 +5570,9 @@
      "tools/world.py",
      "water",
      "fn",
-     "faded"
+     "spray"
     ],
-    "says": "^water: faded is a fn of the world: worked out, kept nowhere$"
+    "says": "^water: spray is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
@@ -5299,38 +5599,20 @@
    }
   },
   {
-   "id": "w.bend",
-   "of": "water",
-   "does": "how far the floor is shifted under a slope of the surface",
-   "needs": [
-    "w.world"
-   ],
-   "by": [
-    "a22b,a26"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "run": [
-     "python3",
-     "tools/world.py",
-     "water",
-     "fn",
-     "bent"
-    ],
-    "says": "^water: bent is a fn of the world: worked out, kept nowhere$"
-   }
-  },
-  {
    "id": "w.sight",
    "of": "water",
-   "does": "every pixel is an observer: it reads the height and the slope of the surface over it and looks through to the floor",
+   "does": "every pixel is an observer. its ray meets the parcels of water in its way, one after another down to the floor, and counts each one it meets",
    "needs": [
     "w.world",
     "w.registers",
-    "w.read",
-    "w.fade",
-    "w.floor",
-    "w.bend"
+    "w.parcel",
+    "w.orbit",
+    "w.place",
+    "w.meet",
+    "w.skin",
+    "w.bend",
+    "w.crown",
+    "w.floor"
    ],
    "by": [
     "a0",
@@ -5356,7 +5638,7 @@
   {
    "id": "w.light",
    "of": "water",
-   "does": "light bends at the surface by its slope, gathers into caustics on the floor and glints off the crests",
+   "does": "light is rays, each an address. a ray bends at the parcel it enters by, and where rays crowd on the floor it is bright",
    "needs": [
     "w.world",
     "w.sight"
@@ -5385,7 +5667,7 @@
   {
    "id": "w.still",
    "of": "water",
-   "does": "where no ring is passing, the surface is still and is not asked",
+   "does": "where no ring is turning a parcel, the water is still and is not asked",
    "needs": [
     "w.world",
     "w.sight"
@@ -5441,7 +5723,7 @@
   {
    "id": "w.laws",
    "of": "water",
-   "does": "the laws of water are these 11 and no others, and each is an entry of the boundary or is done by one",
+   "does": "the laws of water are these 12 and no others, and each is an entry of the boundary or is done by one",
    "needs": [
     "w.lays",
     "w.rungs",
@@ -5453,7 +5735,8 @@
     "w.carrier",
     "w.dip",
     "w.wake",
-    "w.drop"
+    "w.drop",
+    "w.near"
    ],
    "by": [
     "glean.returns",
@@ -5477,9 +5760,10 @@
      "ripples",
      "dips",
      "wakes",
-     "drops"
+     "drops",
+     "pinches"
     ],
-    "says": "^water: 11 laws, each one designated, each an entry or done by one$"
+    "says": "^water: 12 laws, each one designated, each an entry or done by one$"
    }
   },
   {
@@ -5488,10 +5772,14 @@
    "does": "native/water.inc is, byte for byte, what the law prints today",
    "needs": [
     "w.laws",
-    "w.read",
-    "w.fade",
-    "w.floor",
-    "w.bend"
+    "w.parcel",
+    "w.orbit",
+    "w.place",
+    "w.meet",
+    "w.skin",
+    "w.bend",
+    "w.crown",
+    "w.floor"
    ],
    "by": [
     "glean.returns"
@@ -5570,6 +5858,30 @@
      "water.seen"
     ],
     "says": "^water: [0-9]+ bands out, [0-9]+ squares asked and the line told, 0 bytes of the world moved$"
+   }
+  },
+  {
+   "id": "w.matter",
+   "of": "water",
+   "does": "everything seen is a contact particle with an address. every observer's ray ends on particles and counts them. none ends on a surface with nothing under it, and no field, lattice or mesh is kept",
+   "needs": [
+    "w.seen",
+    "w.sight"
+   ],
+   "by": [
+    "a0",
+    "a23",
+    "a24"
+   ],
+   "erases": "one band of pixels out",
+   "measures": "particles met a frame",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "water.matter"
+    ],
+    "says": "^water: [0-9]+ observers met [0-9,]+ particles and 0 met none$"
    }
   },
   {
@@ -5734,7 +6046,7 @@
   {
    "id": "w.within",
    "of": "water",
-   "does": "under every tile is a pool. seen close, a touch goes to the pool within, and its rings show through the floor of the one above",
+   "does": "a parcel of water is a pool: split it and it is two parcels, and 96 splits down each is one molecule wide. seen close, a touch goes to the parcel within",
    "needs": [
     "w.return",
     "o.within",
@@ -5858,6 +6170,7 @@
    "needs": [
     "w.true",
     "w.seen",
+    "w.matter",
     "w.fixed",
     "w.rest",
     "w.within",
@@ -5869,6 +6182,7 @@
     "o.tick",
     "o.ask",
     "o.silicon",
+    "o.contact",
     "o.line",
     "o.blind",
     "o.raw",
@@ -5908,15 +6222,21 @@
    ],
    "erases": "0 bits; every byte is a register's",
    "measures": "bytes of cursor",
-   "gate": {
-    "run": [
-     "python3",
-     "tools/world.py",
-     "mountain",
-     "world"
-    ],
-    "says": "^mountain: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
-   }
+   "gate": [
+    {
+     "seal": "law/mountain.lean",
+     "nested": true
+    },
+    {
+     "run": [
+      "python3",
+      "tools/world.py",
+      "mountain",
+      "world"
+     ],
+     "says": "^mountain: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
+    }
+   ]
   },
   {
    "id": "m.registers",
@@ -6220,7 +6540,7 @@
   {
    "id": "m.cloud",
    "of": "mountain",
-   "does": "cloud forms where air is lifted past its dew, and is carried by the turns",
+   "does": "cloud is droplets, each an address. they form where air is lifted past its dew and are carried by the turns",
    "needs": [
     "m.world"
    ],
@@ -6266,7 +6586,7 @@
   {
    "id": "m.pack",
    "of": "mountain",
-   "does": "snow lies in layers, each with its date, its weight and its bond. what has fallen, settled and thawed by a date is worked out exactly, with carries",
+   "does": "the pack is every flake that fell, lying where it landed on the ones beneath: an address by its date and its place, with its weight and its bond. settling and thaw are exact, with carries",
    "needs": [
     "m.world"
    ],
@@ -6289,7 +6609,7 @@
   {
    "id": "m.drift",
    "of": "mountain",
-   "does": "wind strips the windward side and loads the lee: cornices and slabs",
+   "does": "wind lifts grains of snow from the windward side and lays them in the lee, grain by grain: cornices and slabs",
    "needs": [
     "m.world"
    ],
@@ -6312,7 +6632,7 @@
   {
    "id": "m.melt",
    "of": "mountain",
-   "does": "thaw runs off as a sheet, gathers in the stream and freezes again at night",
+   "does": "meltwater is parcels: they run between the grains, gather in the stream and freeze again at night",
    "needs": [
     "m.world"
    ],
@@ -6380,7 +6700,7 @@
   {
    "id": "m.powder",
    "of": "mountain",
-   "does": "the powder cloud above it is a closed circulation",
+   "does": "the powder cloud above the slide is its finest grains, carried in a closed circulation",
    "needs": [
     "m.world"
    ],
@@ -6402,7 +6722,7 @@
   {
    "id": "m.trees",
    "of": "mountain",
-   "does": "trees bend in the wind, shed their snow and break in the path",
+   "does": "a tree is grains too: trunk, bough and needle by address. it bends in the wind, sheds its snow and breaks in the path",
    "needs": [
     "m.world"
    ],
@@ -6425,7 +6745,7 @@
   {
    "id": "m.sight",
    "of": "mountain",
-   "does": "every pixel is an observer: rock, snow, cloud, tree and the slide are asked for where its ray meets them, and nowhere else",
+   "does": "every pixel is an observer: grains of rock and snow, droplets of cloud, needles of trees and the grains of the slide are met where its ray meets them, and nowhere else",
    "needs": [
     "m.world",
     "m.registers",
@@ -6688,6 +7008,30 @@
      "mountain.seen"
     ],
     "says": "^mountain: [0-9]+ bands out, [0-9]+ squares asked and the line told, 0 bytes of the world moved$"
+   }
+  },
+  {
+   "id": "m.matter",
+   "of": "mountain",
+   "does": "everything seen is a contact particle with an address. every observer's ray ends on particles and counts them. none ends on a surface with nothing under it, and no field, lattice or mesh is kept",
+   "needs": [
+    "m.seen",
+    "m.sight"
+   ],
+   "by": [
+    "a0",
+    "a23",
+    "a24"
+   ],
+   "erases": "one band of pixels out",
+   "measures": "particles met a frame",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "mountain.matter"
+    ],
+    "says": "^mountain: [0-9]+ observers met [0-9,]+ particles and 0 met none$"
    }
   },
   {
@@ -6999,6 +7343,7 @@
    "needs": [
     "m.true",
     "m.seen",
+    "m.matter",
     "m.fixed",
     "m.rest",
     "m.within",
@@ -7011,6 +7356,7 @@
     "o.tick",
     "o.ask",
     "o.silicon",
+    "o.contact",
     "o.line",
     "o.blind",
     "o.raw",

@@ -23,9 +23,60 @@ NODE = {'id', 'of', 'does', 'needs', 'by', 'erases', 'measures', 'gate'}
 GRAPH = {'schema', 'name', 'says', 'theorems', 'nodes'}
 AXIOMS = {'propext', 'Classical.choice', 'Quot.sound'}
 PROGRAMS = {'make', 'node', 'python3'}
+GATE_KINDS = ('seal', 'printed', 'theorem', 'run', 'wasm', 'only', 'absent', 'pinned')
+SEAL_KEYS = {'glean', 'world', 'closed', 'registers', 'fns', 'laws', 'foreign'}
 
 class Refused(Exception):
     pass
+
+def validate_gate(g):
+    if isinstance(g, list):
+        if not g:
+            raise Refused('a gate list cannot be empty')
+        for item in g:
+            validate_gate(item)
+        return
+    if not isinstance(g, dict) or not g:
+        raise Refused('a gate is one of seal, printed, theorem, run, wasm, only, absent, pinned')
+    kind = next(iter(g))
+    if kind not in GATE_KINDS:
+        raise Refused(f'{kind} is not a gate')
+    if kind == 'theorem':
+        names = g.get('names')
+        if not isinstance(g.get('theorem'), str) or not g['theorem'].strip():
+            raise Refused('theorem gate requires a theorem file')
+        if not isinstance(names, list) or not names or not all(isinstance(x, str) and x.strip() for x in names):
+            raise Refused('theorem gate requires a non-empty list of theorem names')
+    elif kind == 'pinned':
+        pinned = g.get('pinned')
+        if not isinstance(pinned, dict) or not pinned:
+            raise Refused('pinned gate requires a non-empty mapping of files to digests')
+        for k, v in pinned.items():
+            if not isinstance(k, str) or not k.strip() or not isinstance(v, str) or not re.fullmatch(r'[0-9a-f]{64}', v):
+                raise Refused(f'pinned gate requires a 64-hex sha256 digest for {k}')
+    elif kind == 'absent':
+        if 'in' in g:
+            if not isinstance(g['in'], list) or not g['in'] or not isinstance(g.get('absent'), str) or not g['absent']:
+                raise Refused('absent-in gate requires non-empty pattern and file list')
+        elif not isinstance(g.get('absent'), list) or not g['absent']:
+            raise Refused('absent gate requires a non-empty list of patterns')
+    elif kind == 'only':
+        if not isinstance(g.get('files'), list) or not g['files']:
+            raise Refused('only gate requires a non-empty list of expected files')
+    elif kind == 'run':
+        if not isinstance(g.get('run'), list) or not g['run'] or not all(isinstance(x, str) and x for x in g['run']):
+            raise Refused('run gate requires a non-empty command')
+        if not isinstance(g.get('says'), str) or not g['says']:
+            raise Refused('run gate requires a non-empty says pattern')
+    elif kind == 'seal':
+        if not isinstance(g.get('seal'), str) or not g['seal'].strip():
+            raise Refused('seal gate requires a law file')
+    elif kind == 'printed':
+        if not isinstance(g.get('printed'), str) or not g['printed'].strip() or not isinstance(g.get('from'), str) or not g['from'].strip():
+            raise Refused('printed gate requires printed and from paths')
+    elif kind == 'wasm':
+        if not isinstance(g.get('wasm'), str) or not g['wasm'].strip() or not isinstance(g.get('bytes'), int) or g['bytes'] <= 0:
+            raise Refused('wasm gate requires a wasm path and positive byte limit')
 
 def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -70,17 +121,14 @@ class Gates:
         self.root, self.glean, self.seals = root, glean, {}
 
     def take(self, g):
+        validate_gate(g)
         if isinstance(g, list):
             got = [self.take(x) for x in g]
             return all(ok for ok, _ in got), '; '.join(said for _, said in got)
-        if not isinstance(g, dict) or not g:
-            raise Refused('a gate is one of seal, printed, theorem, run, wasm, only, absent, pinned')
         kind = next(iter(g))
-        if kind not in ('seal', 'printed', 'theorem', 'run', 'wasm', 'only', 'absent', 'pinned'):
-            raise Refused(f'{kind} is not a gate')
         try:
             return getattr(self, kind)(g)
-        except (OSError, ValueError, KeyError, IndexError, json.JSONDecodeError) as e:
+        except (OSError, ValueError, KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
             return False, f'{kind}: {e}'
 
     def seal(self, g):
@@ -89,21 +137,49 @@ class Gates:
             return False, f"{g['seal']} is not written"
         if law not in self.seals:
             p = call([self.glean, '--seal', law], cwd=self.root)
-            self.seals[law] = json.loads(p.stdout) if p.returncode == 0 else {'refused': (p.stdout + p.stderr).strip().splitlines()[-1:]}
+            if p.returncode != 0 or not p.stdout.strip():
+                self.seals[law] = {'refused': (p.stdout + p.stderr).strip().splitlines()[-1:] or [f'exit {p.returncode}']}
+            else:
+                try:
+                    parsed = json.loads(p.stdout)
+                except json.JSONDecodeError as e:
+                    self.seals[law] = {'refused': [f'invalid seal json: {e}']}
+                else:
+                    if not isinstance(parsed, dict) or (SEAL_KEYS - set(parsed)):
+                        missing_keys = sorted(SEAL_KEYS - set(parsed)) if isinstance(parsed, dict) else ['object']
+                        self.seals[law] = {'refused': [f"incomplete seal report, missing {', '.join(missing_keys)}"]}
+                    elif (not isinstance(parsed['world'], str) or not parsed['world']
+                          or not isinstance(parsed['closed'], bool)
+                          or not isinstance(parsed['registers'], list)
+                          or not isinstance(parsed['fns'], list)
+                          or not isinstance(parsed['laws'], list)
+                          or not isinstance(parsed['foreign'], list)
+                          or not parsed['laws']):
+                        self.seals[law] = {'refused': ['incomplete or malformed seal fields']}
+                    else:
+                        self.seals[law] = parsed
         s = self.seals[law]
         if 'refused' in s:
             return False, f"{g['seal']} is refused: {' '.join(s['refused'])[:140]}"
+        if any(not isinstance(x, dict) or not isinstance(x.get('name'), str) or not x['name'] for x in s['laws']):
+            return False, f"{g['seal']} has malformed law entries in seal report"
         names = [x['name'] for x in s['laws']]
         rungs = sum(x.get('rungs', 0) for x in s['laws'])
         missing = [x for x in g.get('laws', []) if x not in names] + [x for x in g.get('fns', []) if x not in s['fns']]
-        ok = s['closed'] and s['foreign'] == [] and not missing and rungs >= g.get('rungs', 0)
+        nested_ok = True
+        if g.get('nested') or s.get('nested'):
+            cb = s.get('cursor_bytes')
+            nested_ok = (s.get('nested') is True and isinstance(cb, int) and 0 < cb <= 4096)
+        ok = s['closed'] is True and s['foreign'] == [] and bool(names) and not missing and rungs >= g.get('rungs', 0) and nested_ok
         said = f"{s['world']}: {'closed' if s['closed'] else 'open'}, {len(s['registers'])} registers, {len(names)} laws, {rungs} crossings, {len(s['foreign'])} from outside, source {sha(law)[:12]}"
+        if not nested_ok:
+            said += ', invalid nested cursor report'
         return ok, said + (f", without {', '.join(missing)}" if missing else '')
 
     def printed(self, g):
         p = call([self.glean, '--law', self.root / g['from']], cwd=self.root)
         there = self.root / g['printed']
-        if p.returncode or not there.exists():
+        if p.returncode or not p.stdout or not there.exists():
             return False, f"{g['printed']} is not printed from {g['from']}"
         ok = there.read_text() == p.stdout
         return ok, f"{g['printed']} {'is' if ok else 'is not'} what {g['from']} prints, {sha(there)[:12]}"
@@ -112,12 +188,31 @@ class Gates:
         p = call([self.glean, self.root / g['theorem']], cwd=self.root)
         log = p.stdout + p.stderr
         seen = {}
-        for name, axioms in re.findall(r"^'([^']+)' depends on axioms: \[([^]]*)\]", log, re.M):
-            seen[name] = {x.strip() for x in axioms.split(',') if x.strip()}
-        for name in re.findall(r"^'([^']+)' does not depend on any axioms", log, re.M):
-            seen[name] = set()
+        conflicts = set()
+        for line in log.splitlines():
+            m_dep = re.match(r"^'([^']+)' depends on axioms: \[([^]]*)\]\s*$", line)
+            if m_dep:
+                name = m_dep.group(1)
+                ax = {x.strip() for x in m_dep.group(2).split(',') if x.strip()}
+                if name in seen and seen[name] != ax:
+                    conflicts.add(name)
+                seen[name] = ax
+                continue
+            m_none = re.match(r"^'([^']+)' does not depend on any axioms\s*$", line)
+            if m_none:
+                name = m_none.group(1)
+                ax = set()
+                if name in seen and seen[name] != ax:
+                    conflicts.add(name)
+                seen[name] = ax
+                continue
+            m_mal = re.match(r"^'([^']+)' depends on axioms:", line)
+            if m_mal:
+                conflicts.add(m_mal.group(1))
+        if conflicts:
+            return False, f"conflicting or malformed axiom reports for {', '.join(sorted(conflicts))} in {g['theorem']}"
         bad = [n for n in g['names'] if n not in seen or seen[n] - AXIOMS]
-        ok = p.returncode == 0 and not bad
+        ok = p.returncode == 0 and bool(g['names']) and not bad
         return ok, f"{len(g['names']) - len(bad)} of {len(g['names'])} theorems of {g['theorem']} stand on allowed axioms" + (f", without {', '.join(bad)}" if bad else '')
 
     def run(self, g):
@@ -160,12 +255,28 @@ class Gates:
         return not bad, f"{len(g['pinned']) - len(bad)} of {len(g['pinned'])} files are the ones pinned" + (f", not {', '.join(bad)[:100]}" if bad else '')
 
 def read(path):
-    g = json.loads(Path(path).read_text())
+    try:
+        g = json.loads(Path(path).read_text())
+    except (OSError, json.JSONDecodeError) as e:
+        raise Refused(f'cannot read graph: {e}')
+    if not isinstance(g, dict):
+        raise Refused('graph root must be a json object')
     if set(g) - GRAPH:
         raise Refused(f"a graph has no place for {', '.join(sorted(set(g) - GRAPH))}")
     if g.get('schema') != 'glean.graph.v1':
         raise Refused('the schema is glean.graph.v1')
-    ids = [n.get('id') for n in g['nodes']]
+    if not isinstance(g.get('theorems'), dict) or not g['theorems']:
+        raise Refused('a graph requires a non-empty theorems map')
+    if not isinstance(g.get('nodes'), list) or not g['nodes']:
+        raise Refused('a graph requires at least one node')
+    ids = []
+    for n in g['nodes']:
+        if not isinstance(n, dict):
+            raise Refused('every node must be a json object')
+        nid = n.get('id')
+        if not isinstance(nid, str) or not nid.strip():
+            raise Refused('every node requires a non-empty string id')
+        ids.append(nid)
     if len(set(ids)) != len(ids):
         raise Refused(f"two nodes are called {next(x for x in ids if ids.count(x) > 1)}")
     for n in g['nodes']:
@@ -173,12 +284,15 @@ def read(path):
             raise Refused(f"{n['id']} has no place for {', '.join(sorted(set(n) - NODE))}. what is done is worked out, and never written")
         if NODE - {'needs', 'measures'} - set(n):
             raise Refused(f"{n['id']} does not say its {', '.join(sorted(NODE - {'needs', 'measures'} - set(n)))}")
+        if not isinstance(n['by'], list) or not n['by']:
+            raise Refused(f"{n['id']} must stand on at least one theorem")
         for x in n.get('needs', []):
             if x not in ids:
                 raise Refused(f"{n['id']} needs {x}, and there is no {x}")
         for x in n['by']:
             if x not in g['theorems']:
                 raise Refused(f"{n['id']} stands on {x}, and the graph does not say what {x} is")
+        validate_gate(n['gate'])
     return g
 
 def order(nodes):
@@ -198,12 +312,37 @@ def order(nodes):
 
 def main(argv):
     flags = [x for x in argv if x.startswith('--')]
-    path = Path(next(x for x in argv if not x.startswith('--') and x.endswith('.json'))).resolve()
-    write = argv[argv.index('--write') + 1] if '--write' in argv else None
-    only = set(argv[argv.index('--only') + 1].split(',')) if '--only' in argv else None    # and all they need
+    json_args = [x for x in argv if not x.startswith('--') and x.endswith('.json')]
+    if not json_args:
+        print('refused: no graph json path given')
+        return 2
+    path = Path(json_args[0]).resolve()
+    write = None
+    if '--write' in argv:
+        wi = argv.index('--write')
+        if wi + 1 >= len(argv) or argv[wi + 1].startswith('--'):
+            print('refused: --write requires a destination path')
+            return 2
+        write = argv[wi + 1]
+    only = None
+    if '--only' in argv:
+        oi = argv.index('--only')
+        if oi + 1 >= len(argv) or argv[oi + 1].startswith('--'):
+            print('refused: --only requires a comma-separated list of node ids')
+            return 2
+        raw_only = argv[oi + 1].split(',')
+        if any(not x.strip() for x in raw_only):
+            print('refused: --only contains an empty node id')
+            return 2
+        only = {x.strip() for x in raw_only}
     try:
         g = read(path)
         nodes = order(g['nodes'])
+        if only is not None:
+            known = {n['id'] for n in nodes}
+            unknown = sorted(only - known)
+            if unknown:
+                raise Refused(f"unknown graph node(s) in --only: {', '.join(unknown)}")
     except Refused as e:
         print(f'refused: {e}')
         return 0 if '--refuses' in flags else 2
@@ -231,6 +370,9 @@ def main(argv):
         state = 'pass' if stands[n['id']] else 'open'
         rows.append((n, state, said + (f" (needs {', '.join(lacking)})" if lacking else '')))
         print(f"{n['id']:<12}{state:<6}{said[:150]}" + (f" (needs {', '.join(lacking)})" if lacking else ''), flush=True)
+    if not rows:
+        print('refused: zero graph nodes checked')
+        return 2
     passed = sum(state == 'pass' for _, state, _ in rows)
     digest = hashlib.sha256(json.dumps([(n['id'], s, e) for n, s, e in rows]).encode()).hexdigest()
     print(f'{passed} of {len(rows)} pass, graph {sha(path)[:12]}, answers {digest[:12]}')

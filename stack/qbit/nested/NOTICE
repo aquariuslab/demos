@@ -4,9 +4,9 @@ native/qbit/qbit.h and proofs/qbit/state.lean come from colonytech/qbit.
 boundary.c adapts the Pass H particle codec in native/qbit.c. The exact
 Toffoli sequence in tape.c comes from bin/exact.mjs. The pbit core and
 window in native/pbit come from colonytech/pbit. The compiler output in
-generated/ uses colonytech/glean with nested worlds. See generated/NOTICE
-and LICENSE. The three repositories carry their respective source files.
+generated/ uses colonytech/glean with nested worlds. See generated/notice
+and license. The three repositories carry their respective source files.
 
-https://github.com/colonytech/qbit
-https://github.com/colonytech/pbit
-https://github.com/colonytech/glean
+https://git.colony.technology/qbit
+https://git.colony.technology/pbit
+https://git.colony.technology/glean

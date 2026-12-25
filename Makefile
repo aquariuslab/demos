@@ -26,7 +26,7 @@ $(SPEAK): stack/glean/step.lean stack/qbit/state.lean stack/glean/protocol.lean 
 	LEAN_PATH=.build/lean $(LEAN) -DwarningAsError=true -R stack -o .build/lean/glean/protocol.olean stack/glean/protocol.lean > .build/lean/protocol.txt
 	LEAN_PATH=.build/lean $(LEAN) -DwarningAsError=true -R stack -o $@ stack/glean/speak.lean > .build/lean/speak.txt
 lean: $(SPEAK)
-	@for f in $(Q)/proofs/Universal.lean $(Q)/proofs/Nest.lean $(Q)/proofs/Butterfly.lean stack/pbit/pbit_window.lean; do \
+	@for f in $(Q)/proofs/universal.lean $(Q)/proofs/nest.lean $(Q)/proofs/butterfly.lean stack/pbit/pbit_window.lean; do \
 	  LEAN_PATH=.build/lean $(LEAN) -DwarningAsError=true $$f > .build/lean.txt || { cat .build/lean.txt; exit 1; }; ! grep -q sorryAx .build/lean.txt || exit 1; done
 	@echo "lean: glean, qbit's program and nest, and pbit's window stand"
 
