@@ -2,19 +2,19 @@
 
 [![aquarius brot](.github/social-preview.jpg)](https://brot.aquariuslab.org/)
 
-[Follow the spiral](https://brot.aquariuslab.org/) through eight fractal families. Pinch to zoom and run the path backward.
+[follow the spiral](https://brot.aquariuslab.org/) through eight fractal families. pinch to zoom and run the path backward.
 
-## What runs
+## what runs
 
-The native machine computes a high-precision reference orbit. The WebGL 2 plate evaluates nearby pixels by perturbation, traces the exterior light from the derivative and colours the boundary. The CPU path also runs without WebGL 2. Buddhabrot and Nebulabrot use a seeded sampler.
+the native machine computes a high-precision reference orbit. the WebGL 2 plate evaluates nearby pixels by perturbation, traces the exterior light from the derivative and colours the boundary. the CPU path also runs without WebGL 2. buddhabrot and Nebulabrot use a seeded sampler.
 
-The reading shows magnification and the iteration limit or the accumulated sample count. The cube reveals the twelve-vessel computer, drawing buffer size and measured frame rate.
+the reading shows magnification and the iteration limit or the accumulated sample count. the cube reveals the twelve-vessel computer, drawing buffer size and measured frame rate.
 
-The visit retains changes to the orbit, framing and controls. Idle steps advance a signed counter. Reversing through arrival continues the model phase into negative time.
+the visit retains changes to the orbit, framing and controls. idle steps advance a signed counter. reversing through arrival continues the model phase into negative time.
 
-The page starts one request for each native input as soon as the browser reads it. The canvas can compile its shader while those requests are in flight. The renderer checks the shader against the native program before the first draw.
+the page starts one request for each native input as soon as the browser reads it. the canvas can compile its shader while those requests are in flight. the renderer checks the shader against the native program before the first draw.
 
-## Instrument
+## instrument
 
 | Key | Control |
 | --- | --- |
@@ -25,13 +25,13 @@ The page starts one request for each native input as soon as the browser reads i
 | `R` | run time forward or reverse past t = 0 |
 | `Space` | pause |
 
-Hold the circle at the first Mandelbrot landmark. Slide up to accelerate, sideways to steer and down to travel outward. Release to stop. Reverse time to retrace the route. The marked eye selects the shared S7 point within 24 CSS pixels of the centre. A hold elsewhere keeps that exact location in the complex plane, including points that escape into open colour.
+hold the circle at the first Mandelbrot landmark. slide up to accelerate, sideways to steer and down to travel outward. release to stop. reverse time to retrace the route. the marked eye selects the shared S7 point within 24 CSS pixels of the centre. a hold elsewhere keeps that exact location in the complex plane, including points that escape into open colour.
 
-The two S7 views at 10^35.5 and 10^120 share the same Q32.736 centre. The zoom range follows device pixel spacing with 32 guard bits. A screen-wide series carries the offset into the visible range before the shader evaluates the rest of the orbit. The settled pass uses a tighter truncation bound and two floats per component. The bound applies to the series remainder, not to all floating-point error.
+the two S7 views at 10^35.5 and 10^120 share the same Q32.736 centre. the zoom range follows device pixel spacing with 32 guard bits. a screen-wide series carries the offset into the visible range before the shader evaluates the rest of the orbit. the settled pass uses a tighter truncation bound and two floats per component. the bound applies to the series remainder, not to all floating-point error.
 
-Drag to pan. Scroll or pinch to zoom around the pointer, and double-click to zoom in 4×. Shift-drag bends the Julia parameter.
+drag to pan. scroll or pinch to zoom around the pointer, and double-click to zoom in 4×. shift-drag bends the Julia parameter.
 
-## Build
+## build
 
 ```sh
 npm install
@@ -42,21 +42,21 @@ npm run preview          # serves dist/ on port 4183
 npm run verify           # static checks, then live checks in a headless Chromium-family browser
 ```
 
-The wasm build needs LLVM `clang` and `wasm-ld`; `native/Makefile` names their paths.
+the wasm build needs LLVM `clang` and `wasm-ld`; `native/Makefile` names their paths.
 
 `npm run verify` also checks the deep landmarks against an independent BigInt fixed-point iteration of 30 pixels each.
 
-For the optical test, install `playwright-core` and its WebKit browser and start the preview. Run `node tests/flight.mjs` to compare iteration counts at sampled pixels during flight and after settling. The reference uses 882-bit arithmetic at 17 magnifications. Run `BEAUTY=1 node tests/flight.mjs` to compare complete frame digests after rewind and replay. Set `CHROMIUM` to a Chromium executable to repeat in a second browser.
+for the optical test, install `playwright-core` and its WebKit browser and start the preview. run `node tests/flight.mjs` to compare iteration counts at sampled pixels during flight and after settling. the reference uses 882-bit arithmetic at 17 magnifications. run `BEAUTY=1 node tests/flight.mjs` to compare complete frame digests after rewind and replay. set `CHROMIUM` to a Chromium executable to repeat in a second browser.
 
-`public/_headers` and the preview server send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. The shared plate needs both.
+`public/_headers` and the preview server send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. the shared plate needs both.
 
-## License
+## license
 
-It's under the MIT license. Copyright (c) 2026 colony.technology.
+it's under the MIT license. copyright (c) 2026 colony.technology.
 
 
-## Publishing
+## publishing
 
-Keep the current live distribution outside the new build directory. Run `npm run build`, then `npm run verify`. The [entry check](tests/entry.mjs) compares the early shader with the native program and checks the asset hashes.
+keep the current live distribution outside the new build directory. run `npm run build`, then `npm run verify`. the [entry check](tests/entry.mjs) compares the early shader with the native program and checks the asset hashes.
 
-Run `npm run rollout -- /path/to/live/dist` with the verified live distribution. The first deployment serves the old document with both sets of assets. The second switches the document after repeated public reads match the build. Add `--dry-run` to check both plans locally.
+run `npm run rollout -- /path/to/live/dist` with the verified live distribution. the first deployment serves the old document with both sets of assets. the second switches the document after repeated public reads match the build. add `--dry-run` to check both plans locally.
