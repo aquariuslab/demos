@@ -1,0 +1,48 @@
+nested cursor verified | 9 words | 72 bytes | closed
+cc -I<gmp> -std=c11 -Wall -Wextra -Werror -ffp-contract=off -O2 main.c graph.c observe.c boundary.c tape.c qrun.c native/pbit/pbit_core.c -L<gmp> -lgmp -lm -o qrun
+cc -I<gmp> -std=c11 -Wall -Wextra -Werror -ffp-contract=off -O2 examples/depth.c graph.c observe.c boundary.c tape.c qrun.c native/pbit/pbit_core.c -L<gmp> -lgmp -lm -o depth
+cc -I<gmp> -std=c11 -Wall -Wextra -Werror -ffp-contract=off -O2 examples/distinguish.c graph.c observe.c boundary.c tape.c qrun.c native/pbit/pbit_core.c -L<gmp> -lgmp -lm -o distinguish
+python3 journey.py ./qrun
+interference             2 outputs      4 gates   exact amplitudes and probabilities   returned
+cancellation             1 outputs      3 gates   exact amplitudes and probabilities   returned
+phase flip               1 outputs      4 gates   exact amplitudes and probabilities   returned
+control order            1 outputs      5 gates   exact amplitudes and probabilities   returned
+coherent Toffoli         5 outputs     20 gates   exact amplitudes and probabilities   returned
+seven sites            128 outputs     32 gates   exact amplitudes and probabilities   returned
+sixteen sites            2 outputs      6 gates   exact amplitudes and probabilities   returned
+120 H reduced            1 outputs    120 gates   exact amplitudes and probabilities   returned
+120 H deep phase         2 outputs    240 gates   exact amplitudes and probabilities   returned
+1024 gates               1 outputs   1024 gates   exact amplitudes and probabilities   returned
+seventeen sites          2 outputs      2 gates   exact amplitudes and probabilities   returned
+121 H                    2 outputs    121 gates   exact amplitudes and probabilities   returned
+1025 gates               1 outputs   1025 gates   exact amplitudes and probabilities   returned
+121 H with CCX           2 outputs    134 gates   exact amplitudes and probabilities   returned
+1025 gates with CCX      1 outputs   1025 gates   exact amplitudes and probabilities   returned
+512 H deep phase         2 outputs   1024 gates   exact amplitudes and probabilities   returned
+130 sites               10 outputs     26 gates   exact amplitudes and probabilities   returned
+split and rejoin         1 outputs     12 gates   exact amplitudes and probabilities   returned
+Walsh 16 sites    0xa651    probability one   returned
+Walsh 96 sites    0x80000000000000000000a651    probability one   returned
+seeded 4 sites          16 outputs     30 gates   exact amplitudes and probabilities   returned
+seeded 6 sites          32 outputs     58 gates   exact amplitudes and probabilities   returned
+seeded 9 sites         128 outputs     58 gates   exact amplitudes and probabilities   returned
+seeded 22 sites         16 outputs     44 gates   exact amplitudes and probabilities   returned
+seeded 65 sites        256 outputs     44 gates   exact amplitudes and probabilities   returned
+1000000000001 sites   compact output and four exact probes   returned
+63 and 64 sites   two exact probes across the support counter limit   returned
+17 invalid circuits rejected
+./depth
+active=16 gates=18 page_bytes=4096 bank_bytes=237600 live_nodes=34 peak_nodes=78 peak_table_bytes=8192 amplitude=-w/sqrt(2)^16 norm=1 restored=1
+active=128 gates=130 page_bytes=4096 bank_bytes=237600 live_nodes=258 peak_nodes=638 peak_table_bytes=65536 amplitude=-w/sqrt(2)^128 norm=1 restored=1
+active=4096 gates=4098 page_bytes=4096 bank_bytes=237600 live_nodes=8194 peak_nodes=20478 peak_table_bytes=2097152 amplitude=-w/sqrt(2)^4096 norm=1 restored=1
+active=65536 gates=65538 page_bytes=4096 bank_bytes=237600 live_nodes=131074 peak_nodes=327678 peak_table_bytes=33554432 amplitude=-w/sqrt(2)^65536 norm=1 restored=1
+./distinguish
+sites=1 ghz=+ basis=1/2,1/2 carriers=0 records=0 phase=exact gates=4 page_bytes=4096 bank_bytes=237600 peak_nodes=3 peak_table_bytes=4096 restored=1
+sites=1 ghz=- basis=1/2,1/2 carriers=0 records=1 phase=exact gates=6 page_bytes=4096 bank_bytes=237600 peak_nodes=9 peak_table_bytes=4096 restored=1
+sites=3 ghz=+ basis=1/2,1/2 carriers=0,1,2,0 records=0000 phase=exact gates=47 page_bytes=4096 bank_bytes=237600 peak_nodes=18 peak_table_bytes=4096 restored=1
+sites=3 ghz=- basis=1/2,1/2 carriers=0,1,2,0 records=1111 phase=exact gates=49 page_bytes=4096 bank_bytes=237600 peak_nodes=42 peak_table_bytes=4096 restored=1
+sites=128 ghz=+ basis=1/2,1/2 carriers=63 records=0 phase=exact gates=639 page_bytes=4096 bank_bytes=237600 peak_nodes=890 peak_table_bytes=65536 restored=1
+sites=128 ghz=- basis=1/2,1/2 carriers=63 records=1 phase=exact gates=641 page_bytes=4096 bank_bytes=237600 peak_nodes=896 peak_table_bytes=65536 restored=1
+./distinguish 1024 511
+sites=1024 ghz=+ basis=1/2,1/2 carriers=511 records=0 phase=exact gates=5119 page_bytes=4096 bank_bytes=237600 peak_nodes=7162 peak_table_bytes=524288 restored=1
+sites=1024 ghz=- basis=1/2,1/2 carriers=511 records=1 phase=exact gates=5121 page_bytes=4096 bank_bytes=237600 peak_nodes=7168 peak_table_bytes=524288 restored=1

@@ -1,0 +1,31 @@
+one: 67 less 29, less 33, less 4, is 1, 45d2c3449862df83, returned
+one: 67 less 29, less 33, less 4, is 1, 45d2c3449862df83, returned
+0 numbers were asked for and 0 of them were wrong
+one: 67 less 29, less 33, less 4, is 1, 45d2c3449862df83, returned
+{"glean": "0.8.0", "world": "one", "closed": true, "bytes": "sizeof(int64_t) * (1) + sizeof(int64_t) * (1) + sizeof(int64_t) * (1)",
+ "registers": [{"name": "place", "type": "int64_t", "from": -9223372036854775808, "numbers": 18446744073709551616, "laid": ["1"]}, {"name": "word", "type": "int64_t", "from": -9223372036854775808, "numbers": 18446744073709551616, "laid": ["1"]}, {"name": "turned", "type": "int64_t", "from": -9223372036854775808, "numbers": 18446744073709551616, "laid": ["1"]}, {"name": "t", "type": "int64_t", "from": -9223372036854775808, "numbers": 18446744073709551616, "laid": []}],
+ "lent": ["t"],
+ "fns": [],
+ "laws": [{"name": "figure", "given": "one *w", "rungs": 0, "borrows": 0, "strung": 0, "asks": []}, {"name": "figure_lent", "given": "one *w", "rungs": 0, "borrows": 1, "strung": 1, "asks": []}],
+ "foreign": []}
+refused: law a1: v is changed by what v itself says
+refused: law a2: v is changed by what v itself says
+refused: law a3: pulls is handed x, and its part of the step changes x
+refused: law a4: n is changed inside, so the way back would not know how many
+refused: law a5: x is changed inside, so the way back would find another k
+refused: law a6: v is changed inside, so the way back could not tell whether it was so
+refused: law a7: v and x trade by what x says, and x is one of them
+refused: law a8: met is struck and then changed
+refused: law a9: d is not held in whole bits, so its bits can not be flipped
+refused: law b1: d and x do not hold the same numbers, so they can not change places
+refused: law c1: shut is closed, and outside is not written in glean. say it under fns
+refused: law c2: shut is closed: a law of it names what it is given, as  law name(a, b) of shut
+refused: law c3: t is lent: it is nothing before and nothing after, and here it is used without being borrowed
+refused: law c4: t[2] is past the 2 that were borrowed
+refused.lean: 14 to be refused, 14 refused in the words above them, 0 other things said
+refused: world loose: loose is closed: it has no tables and no looks. what a look found is a law, done and undone
+refused: world lent: lent is closed: b is laid here, with how many of it there are
+refused: world leans: leans is closed, and outside is not written in glean. say it under fns
+refused: world keeps: peeks reads a register. a fn is worked out from numbers alone
+refused: world wide: t is lent: it is written  name[k] : numbers lent  and is laid where it is borrowed
+refused_worlds.lean: 5 to be refused, 5 refused in the words above them, 0 other things said

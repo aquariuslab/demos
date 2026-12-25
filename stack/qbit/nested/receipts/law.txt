@@ -1,0 +1,5 @@
+'plan.loses_nothing' depends on axioms: [propext, Classical.choice, Quot.sound]
+'plan.returns' depends on axioms: [propext, Classical.choice, Quot.sound]
+'moveRoot.loses_nothing' depends on axioms: [propext, Classical.choice, Quot.sound]
+'moveRoot.returns' depends on axioms: [propext, Classical.choice, Quot.sound]
+'glean.nest' depends on axioms: [propext, Classical.choice, Quot.sound]

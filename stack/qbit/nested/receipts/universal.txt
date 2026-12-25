@@ -1,0 +1,14 @@
+glean 0.8.0 / Lean 4.35.0
+'Universal.flat_append' depends on axioms: [propext, Quot.sound]
+'Universal.run_append' depends on axioms: [propext, Quot.sound]
+'Universal.adjoint_append' depends on axioms: [propext]
+'Universal.adjoint_cons' depends on axioms: [propext]
+'Universal.adjoint_twice' depends on axioms: [propext]
+'Universal.read_run' depends on axioms: [propext, Quot.sound]
+'Universal.run_eq_gate' depends on axioms: [propext, Quot.sound]
+'Universal.flat_rewind' depends on axioms: [propext, Quot.sound]
+'Universal.flat_restore' depends on axioms: [propext, Quot.sound]
+'Universal.run_rewind' depends on axioms: [propext, Quot.sound]
+'Universal.run_restore' depends on axioms: [propext, Quot.sound]
+'Universal.nested_program' depends on axioms: [propext, Quot.sound]
+exit 0

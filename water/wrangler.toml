@@ -1,8 +1,0 @@
-name = "aquariuslab-water"
-compatibility_date = "2026-11-28"
-routes = [
-  { pattern = "water.aquariuslab.org", custom_domain = true }
-]
-
-[assets]
-directory = "./dist"

@@ -1,6 +1,0 @@
-node_modules/
-dist/
-native/*.o
-native/*.dSYM/
-native/softspace_brot_selftest
-.DS_Store

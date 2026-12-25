@@ -6,6 +6,9 @@ step has a way back, and the way back is the same step read from its end. a step
 is made from it (`St.back`), a step that would lose anything is refused (`St.ok`), and one theorem stands for all of them
 (`returns`). what the numbers of a run have to be for it (`St.sound`) is printed with the c, and counted where the c runs.
 
+a borrowing that is a braid, a reading and the braid's way back is strung (`St.strung`). what it was lent is nothing again by its form
+(`strung_nothing`), so the run is asked only what is left (`St.left`), and that is enough for every way back (`returns_left`).
+
 the theorem does not ask what an expression is worth, only what it reads. so it holds for the machine's own arithmetic, whatever
 a division rounds to and wherever a product goes round.
 -/
@@ -213,6 +216,43 @@ def Decl.clocked (D : Decl) (a : String) : Bool := (D.reg a).clock.isSome
 def Decl.reads (D : Decl) (a : String) : List String := match (D.reg a).clock with | some (_, e) => e.reads | none => []
 def Decl.names (D : Decl) (a : String) : List String := match (D.reg a).clock with | some (_, e) => e.names.filter (!(D.reg a).index.contains ·) | none => []
 def Decl.sees (D : Decl) (a : String) : List String := match (D.reg a).clock with | some (_, e) => e.sees | none => []
+
+/-! ### the boundary of a nested world
+
+A cursor has one place for a scalar or two for the children of a split.
+Only the cursor passes the boundary. Its size counts the declared registers.
+The generated C checks the actual layout against the same count.
+-/
+abbrev Layout := List (Reg × List String)
+
+def Reg.octets (r : Reg) : Nat :=
+  match r.type with
+  | "int8_t" | "uint8_t" => 1
+  | "int16_t" | "uint16_t" => 2
+  | "int32_t" | "uint32_t" => 4
+  | "int64_t" | "uint64_t" => 8
+  | _ => 0
+
+def cursorField (field : Reg × List String) : Bool :=
+  field.1.index.length == 1 && field.1.octets != 0 &&
+    (field.2 == ["1"] || field.2 == ["2"])
+
+def cursorBytes (fields : Layout) : Nat :=
+  (fields.map fun (r, sizes) => r.octets * (if sizes == ["2"] then 2 else 1)).sum
+
+def cursorFits (fields : Layout) : Bool :=
+  !fields.isEmpty && fields.all cursorField && decide (cursorBytes fields ≤ 4096)
+
+/-- An accepted cursor fits the boundary. Every register is a scalar or a child pair. -/
+theorem cursor_bound (fields : Layout) (ok : cursorFits fields = true) :
+    cursorBytes fields ≤ 4096 ∧
+    ∀ f ∈ fields, f.1.index.length = 1 ∧ (f.2 = ["1"] ∨ f.2 = ["2"]) := by
+  simp only [cursorFits, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at ok
+  refine ⟨ok.2, ?_⟩
+  intro f mem
+  have h := ok.1.2 f mem
+  simp only [cursorField, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+  exact ⟨h.1.1, h.2⟩
 
 /-! ### what may be done -/
 
@@ -620,10 +660,378 @@ def St.named (g : String → String) : St → St
   | .once o a i c s => .once o (g a) (nameds g i) (c.named g) (s.named g) | .given f l R ts s => .given (g f) (nameds g l) (R.map g) (ts.map g) (s.named g)
   | .lend a n s => .lend (g a) n (s.named g)
 
+
+/-! ### what is lent comes back
+
+a borrowing is strung when it is a braid, a reading and the braid's way back, and the reading writes nothing the braid reads or
+writes. what was lent is then nothing again by the form of the step, and the numbers of a run are asked nothing (`strung_nothing`).
+what is left to a run after that (`St.left`) is enough for every way back (`returns_left`). -/
+
+section
+mutual
+/-- whether two expressions are written alike -/
+def Ex.same : Ex → Ex → Bool
+  | .num n, .num m => n == m
+  | .var x, .var y => x == y
+  | .at a i, .at b j => a == b && sames i j
+  | .seen f i, .seen g j => f == g && sames i j
+  | _, _ => false
+def sames : List Ex → List Ex → Bool
+  | [], [] => true
+  | e :: l, f :: m => e.same f && sames l m
+  | _, _ => false
+end
+mutual
+theorem same_eq : (e f : Ex) → e.same f = true → e = f
+  | .num n, .num m, h => by simp [Ex.same] at h; simp [h]
+  | .var x, .var y, h => by simp [Ex.same] at h; simp [h]
+  | .at a i, .at b j, h => by simp [Ex.same] at h; simp [h.1, sames_eq i j h.2]
+  | .seen f i, .seen g j, h => by simp [Ex.same] at h; simp [h.1, sames_eq i j h.2]
+  | .num _, .var _, h | .num _, .at _ _, h | .num _, .seen _ _, h | .var _, .num _, h | .var _, .at _ _, h | .var _, .seen _ _, h
+  | .at _ _, .num _, h | .at _ _, .var _, h | .at _ _, .seen _ _, h | .seen _ _, .num _, h | .seen _ _, .var _, h | .seen _ _, .at _ _, h => by simp [Ex.same] at h
+theorem sames_eq : (l m : List Ex) → sames l m = true → l = m
+  | [], [], _ => rfl
+  | e :: l, f :: m, h => by simp [sames] at h; simp [same_eq e f h.1, sames_eq l m h.2]
+  | [], _ :: _, h | _ :: _, [], h => by simp [sames] at h
+end
+mutual
+theorem same_refl : (e : Ex) → e.same e = true
+  | .num _ | .var _ => by simp [Ex.same]
+  | .at _ i | .seen _ i => by simp [Ex.same, sames_refl i]
+theorem sames_refl : (l : List Ex) → sames l l = true
+  | [] => rfl
+  | e :: l => by simp [sames, same_refl e, sames_refl l]
+end
+local instance : DecidableEq Ex := fun e f => if h : e.same f = true then isTrue (same_eq e f h) else isFalse fun q => h (q ▸ same_refl e)
+deriving instance DecidableEq for St
+end
+
+/-- the registers a step is worked out from, besides the ones it writes -/
+def St.reads (D : Decl) : St → List String
+  | .skip => []
+  | .act _ _ i e => readss i ++ e.reads
+  | .swap _ i _ j => readss i ++ readss j
+  | .trade _ i m _ j n => readss i ++ readss j ++ m.reads ++ n.reads
+  | .seq s t => s.reads D ++ t.reads D
+  | .when c s => c.reads ++ s.reads D
+  | .let _ e s => e.reads ++ s.reads D
+  | .each _ _ n s => n.reads ++ s.reads D
+  | .once _ a i c s => readss i ++ c.reads ++ D.reads a ++ s.reads D
+  | .given _ l R _ s => readss l ++ R ++ R.flatMap D.reads ++ s.reads D
+  | .lend _ _ s => s.reads D
+
+theorem put_agree (F : List String) (w w' : World) (a : String) (p : List Int) (v : Int) (h : ∀ b ∈ F, w' b = w b) :
+    ∀ b ∈ F, (w'.put a p v) b = (w.put a p v) b := by
+  intro b m
+  by_cases e : b = a
+  · subst e; funext j; simp [World.put, h b m]
+  · rw [put_other _ _ _ _ _ e, put_other _ _ _ _ _ e]; exact h b m
+
+theorem rounds_same (F : List String) (f : Int → World → World) (h : ∀ k w w', (∀ a ∈ F, w' a = w a) → ∀ a ∈ F, f k w' a = f k w a) (u : Bool) (n : Nat) :
+    ∀ w w', (∀ a ∈ F, w' a = w a) → ∀ a ∈ F, rounds f u n w' a = rounds f u n w a := by
+  cases u with
+  | true => induction n with
+    | zero => intro w w' g; simpa [rounds] using g
+    | succ n ih => intro w w' g; simp only [rounds]; exact h n _ _ (ih w w' g)
+  | false => induction n with
+    | zero => intro w w' g; simpa [rounds] using g
+    | succ n ih => intro w w' g; simp only [rounds]; exact ih _ _ (h n w w' g)
+
+/-- a step is worked out from what it reads and what it writes, and from nothing else -/
+theorem run_same (D : Decl) (L : Looks) (F : List String) (s : St) : (∀ a ∈ s.reads D ++ s.writes, a ∈ F) →
+    ∀ r t w w', (∀ a ∈ F, w' a = w a) → ∀ a ∈ F, s.run D L r t w' a = s.run D L r t w a := by
+  induction s with
+  | skip => intro _ r t w w' h; simpa [St.run] using h
+  | act o a i e =>
+      intro sub r t w w' h
+      have hi := vals_same r r t t w w' i (fun b m => h b (sub b (by simp [St.reads, St.writes, m]))) (fun _ _ => rfl) (fun _ _ => rfl)
+      have he := val_same r r t t w w' e (fun b m => h b (sub b (by simp [St.reads, St.writes, m]))) (fun _ _ => rfl) (fun _ _ => rfl)
+      have ha := h a (sub a (by simp [St.writes]))
+      simp only [St.run, hi, he, ha]
+      exact put_agree F w w' a _ _ h
+  | swap a i b j =>
+      intro sub r t w w' h
+      have hi := vals_same r r t t w w' i (fun c m => h c (sub c (by simp [St.reads, St.writes, m]))) (fun _ _ => rfl) (fun _ _ => rfl)
+      have hj := vals_same r r t t w w' j (fun c m => h c (sub c (by simp [St.reads, St.writes, m]))) (fun _ _ => rfl) (fun _ _ => rfl)
+      have ha := h a (sub a (by simp [St.writes])); have hb := h b (sub b (by simp [St.writes]))
+      simp only [St.run, hi, hj, ha, hb]
+      exact put_agree F _ _ b _ _ (put_agree F w w' a _ _ h)
+  | trade a i m b j n =>
+      intro sub r t w w' h
+      have hi := vals_same r r t t w w' i (fun c q => h c (sub c (by simp [St.reads, St.writes, q]))) (fun _ _ => rfl) (fun _ _ => rfl)
+      have hj := vals_same r r t t w w' j (fun c q => h c (sub c (by simp [St.reads, St.writes, q]))) (fun _ _ => rfl) (fun _ _ => rfl)
+      have hm := val_same r r t t w w' m (fun c q => h c (sub c (by simp [St.reads, St.writes, q]))) (fun _ _ => rfl) (fun _ _ => rfl)
+      have hn := val_same r r t t w w' n (fun c q => h c (sub c (by simp [St.reads, St.writes, q]))) (fun _ _ => rfl) (fun _ _ => rfl)
+      have ha := h a (sub a (by simp [St.writes])); have hb := h b (sub b (by simp [St.writes]))
+      simp only [St.run, hi, hj, hm, hn, ha, hb]
+      exact put_agree F _ _ b _ _ (put_agree F w w' a _ _ h)
+  | seq s u hs hu =>
+      intro sub r t w w' h
+      simp only [St.run]
+      refine hu (fun a m => sub a ?_) r t _ _ (hs (fun a m => sub a ?_) r t w w' h)
+      · rcases List.mem_append.mp m with m | m <;> simp [St.reads, St.writes, m]
+      · rcases List.mem_append.mp m with m | m <;> simp [St.reads, St.writes, m]
+  | when c s hs =>
+      intro sub r t w w' h
+      have hc := val_same r r t t w w' c (fun b m => h b (sub b (by simp [St.reads, St.writes, m]))) (fun _ _ => rfl) (fun _ _ => rfl)
+      have ih := hs (fun a m => sub a (by rcases List.mem_append.mp m with m | m <;> simp [St.reads, St.writes, m])) r t w w' h
+      simp only [St.run, hc]; split
+      · exact ih
+      · exact h
+  | «let» x e s hs =>
+      intro sub r t w w' h
+      have he := val_same r r t t w w' e (fun b m => h b (sub b (by simp [St.reads, St.writes, m]))) (fun _ _ => rfl) (fun _ _ => rfl)
+      simp only [St.run, he]
+      exact hs (fun a m => sub a (by rcases List.mem_append.mp m with m | m <;> simp [St.reads, St.writes, m])) _ t w w' h
+  | each u x n s hs =>
+      intro sub r t w w' h
+      have hn := val_same r r t t w w' n (fun b m => h b (sub b (by simp [St.reads, St.writes, m]))) (fun _ _ => rfl) (fun _ _ => rfl)
+      simp only [St.run, hn]
+      exact rounds_same F (fun k v => s.run D L (r.put x k) t v) (fun k v v' g => hs (fun a m => sub a (by rcases List.mem_append.mp m with m | m <;> simp [St.reads, St.writes, m])) (r.put x k) t v v' g) u _ w w' h
+  | once o a i c s hs =>
+      intro sub r t w w' h
+      have hi := vals_same r r t t w w' i (fun b m => h b (sub b (by simp [St.reads, St.writes, m]))) (fun _ _ => rfl) (fun _ _ => rfl)
+      have hc := val_same r r t t w w' c (fun b m => h b (sub b (by simp [St.reads, St.writes, m]))) (fun _ _ => rfl) (fun _ _ => rfl)
+      have ha := h a (sub a (by simp [St.writes]))
+      have hnow : ∀ p, D.now r t w' a p = D.now r t w a p := fun p => now_same D r r t t w w' a p (fun b m => h b (sub b (by simp [St.reads, St.writes, m]))) (fun _ _ => rfl) (fun _ _ => rfl)
+      have ih := hs (fun b m => sub b (by rcases List.mem_append.mp m with m | m <;> simp [St.reads, St.writes, m]))
+      cases o with
+      | true =>
+          simp only [St.run, hi, hc, ha, hnow]; split
+          · exact ih r t _ _ (put_agree F w w' a _ _ h)
+          · exact h
+      | false =>
+          simp only [St.run, hi, ha, hnow]; split
+          · exact put_agree F _ _ a _ _ (ih r t w w' h)
+          · exact h
+  | given f l R ts s hs =>
+      intro sub r t w w' h
+      have hl := vals_same r r t t w w' l (fun b m => h b (sub b (by simp [St.reads, St.writes, m]))) (fun _ _ => rfl) (fun _ _ => rfl)
+      have hh : handed D r t w' R s.writes = handed D r t w R s.writes := by
+        funext a i; unfold handed
+        by_cases m : a ∈ R
+        · have e : w' a = w a := h a (sub a (by simp [St.reads, St.writes, m]))
+          have nw := now_same D r r t t w w' a i (fun b q => h b (sub b (by simp only [St.reads, St.writes, List.mem_append, List.mem_flatMap]; exact Or.inl (Or.inl (Or.inr ⟨a, m, q⟩))))) (fun _ _ => rfl) (fun _ _ => rfl)
+          simp [m, e, nw]
+        · simp [m]
+      simp only [St.run, hl, hh]
+      exact hs (fun a m => sub a (by rcases List.mem_append.mp m with m | m <;> simp [St.reads, St.writes, m])) r _ w w' h
+  | lend a n s hs =>
+      intro sub r t w w' h
+      exact hs sub r t w w' h
+
+theorem reads_back (D : Decl) (s : St) (a : String) : a ∈ s.back.reads D ↔ a ∈ s.reads D := by
+  induction s with
+  | trade _ i m _ j n => simp only [St.back, St.reads, List.mem_append]; constructor <;> (intro h; rcases h with ((h | h) | h) | h <;> simp [h])
+  | seq s t hs ht => simp only [St.back, St.reads, List.mem_append, hs, ht]; exact Or.comm
+  | when _ _ h | «let» _ _ _ h | each _ _ _ _ h | once _ _ _ _ _ h | given _ _ _ _ _ h => simp only [St.back, St.reads, List.mem_append, h]
+  | lend _ _ _ h => exact h
+  | _ => exact Iff.rfl
+
+/-- the steps of a block, one after another -/
+def St.flat : St → List St
+  | .skip => [] | .seq s t => s.flat ++ t.flat | s => [s]
+/-- steps one after another, as one step -/
+def St.all : List St → St | [] => .skip | s :: l => .seq s (St.all l)
+def runs (D : Decl) (L : Looks) (r : Names) (t : Tables) : List St → World → World
+  | [], w => w | s :: l, w => runs D L r t l (s.run D L r t w)
+def sounds (D : Decl) (L : Looks) (r : Names) (t : Tables) : List St → World → Prop
+  | [], _ => True | s :: l, w => s.sound D L r t w ∧ sounds D L r t l (s.run D L r t w)
+
+theorem runs_append (D : Decl) (L : Looks) (r : Names) (t : Tables) (l m : List St) (w : World) : runs D L r t (l ++ m) w = runs D L r t m (runs D L r t l w) := by
+  induction l generalizing w with
+  | nil => rfl
+  | cons s l ih => simp only [List.cons_append, runs, ih]
+theorem sounds_append (D : Decl) (L : Looks) (r : Names) (t : Tables) (l m : List St) (w : World) :
+    sounds D L r t (l ++ m) w ↔ sounds D L r t l w ∧ sounds D L r t m (runs D L r t l w) := by
+  induction l generalizing w with
+  | nil => simp [sounds, runs]
+  | cons s l ih => simp only [List.cons_append, sounds, runs, ih, and_assoc]
+theorem run_flat (D : Decl) (L : Looks) (r : Names) (t : Tables) (s : St) (w : World) : s.run D L r t w = runs D L r t s.flat w := by
+  induction s generalizing w with
+  | skip => rfl
+  | seq s u hs hu => simp only [St.run, St.flat, runs_append, hs, hu]
+  | _ => rfl
+theorem sound_flat (D : Decl) (L : Looks) (r : Names) (t : Tables) (s : St) (w : World) : s.sound D L r t w → sounds D L r t s.flat w := by
+  induction s generalizing w with
+  | skip => intro _; trivial
+  | seq s u hs hu => intro h; simp only [St.sound] at h; simp only [St.flat, sounds_append]; exact ⟨hs w h.1, by rw [← run_flat]; exact hu _ h.2⟩
+  | _ => intro h; exact ⟨h, trivial⟩
+theorem ok_flat (D : Decl) (s : St) : s.ok D = true → ∀ x ∈ s.flat, x.ok D = true := by
+  induction s with
+  | skip => intro _ x m; simp [St.flat] at m
+  | seq s u hs hu => intro h x m; simp only [St.ok, Bool.and_eq_true] at h; simp only [St.flat, List.mem_append] at m; exact m.elim (hs h.1 x) (hu h.2 x)
+  | _ => intro h x m; simp only [St.flat, List.mem_singleton] at m; exact m ▸ h
+/-- the way back of a block is its steps from the last to the first, each from its end -/
+theorem flat_back (s : St) : s.back.flat = s.flat.reverse.map St.back := by
+  induction s with
+  | skip => rfl
+  | seq s u hs hu => simp only [St.back, St.flat, hs, hu, List.reverse_append, List.map_append]
+  | _ => rfl
+theorem run_all (D : Decl) (L : Looks) (r : Names) (t : Tables) (l : List St) (w : World) : (St.all l).run D L r t w = runs D L r t l w := by
+  induction l generalizing w with
+  | nil => rfl
+  | cons s l ih => simp only [St.all, St.run, runs, ih]
+theorem sound_all (D : Decl) (L : Looks) (r : Names) (t : Tables) (l : List St) (w : World) : sounds D L r t l w → (St.all l).sound D L r t w := by
+  induction l generalizing w with
+  | nil => intro _; trivial
+  | cons s l ih => intro h; exact ⟨h.1, ih _ h.2⟩
+theorem ok_all (D : Decl) (l : List St) : (∀ x ∈ l, x.ok D = true) → (St.all l).ok D = true := by
+  induction l with
+  | nil => intro _; rfl
+  | cons s l ih => intro h; simp only [St.all, St.ok, Bool.and_eq_true]; exact ⟨h s (by simp), ih fun x m => h x (by simp [m])⟩
+theorem back_all (D : Decl) (L : Looks) (r : Names) (t : Tables) (l : List St) (w : World) : (St.all l).back.run D L r t w = runs D L r t (l.reverse.map St.back) w := by
+  induction l generalizing w with
+  | nil => rfl
+  | cons s l ih => simp only [St.all, St.back, St.run, List.reverse_cons, List.map_append, List.map_cons, List.map_nil, runs_append, runs, ih]
+theorem runs_keeps (D : Decl) (L : Looks) (a : String) (l : List St) : (∀ x ∈ l, a ∉ x.writes) → ∀ r t w, runs D L r t l w a = w a := by
+  induction l with
+  | nil => intros; rfl
+  | cons s l ih => intro h r t w; simp only [runs]; rw [ih (fun x m => h x (by simp [m])), run_keeps D L a s (h s (by simp))]
+theorem runs_same (D : Decl) (L : Looks) (F : List String) (l : List St) : (∀ x ∈ l, ∀ a ∈ x.reads D ++ x.writes, a ∈ F) →
+    ∀ r t w w', (∀ a ∈ F, w' a = w a) → ∀ a ∈ F, runs D L r t l w' a = runs D L r t l w a := by
+  induction l with
+  | nil => intro _ r t w w' h; exact h
+  | cons s l ih => intro sub r t w w' h; simp only [runs]; exact ih (fun x m => sub x (by simp [m])) r t _ _ (run_same D L F s (sub s (by simp)) r t w w' h)
+
+/-- the registers a row of steps reads or writes -/
+def marks (D : Decl) (l : List St) : List String := l.flatMap fun x => x.reads D ++ x.writes
+
+/-- whether the first `k` steps of a row are a braid, the last `k` its way back, and the steps between them a reading that writes
+nothing the braid reads or writes and leaves `a` alone -/
+def strung_at (D : Decl) (a : String) (l : List St) (k : Nat) : Bool :=
+  decide ((l.drop k).drop ((l.drop k).length - k) = (l.take k).reverse.map St.back) &&
+    ((l.drop k).take ((l.drop k).length - k)).all fun x => apart x.writes (marks D (l.take k)) && !x.writes.contains a
+
+/-- whether a borrowing of `a` is strung -/
+def St.strung (D : Decl) (a : String) (s : St) : Bool := (List.range (s.flat.length / 2 + 1)).any (strung_at D a s.flat)
+
+theorem strung_core (D : Decl) (L : Looks) (a : String) (bs rs : List St) : (∀ x ∈ bs, x.ok D = true) →
+    (∀ x ∈ rs, apart x.writes (marks D bs) = true ∧ a ∉ x.writes) →
+    ∀ r t w, D.fits w → sounds D L r t (bs ++ (rs ++ bs.reverse.map St.back)) w → runs D L r t (bs ++ (rs ++ bs.reverse.map St.back)) w a = w a := by
+  intro ok hr r t w fits snd
+  rw [sounds_append] at snd
+  rw [runs_append, runs_append]
+  have ret : runs D L r t (bs.reverse.map St.back) (runs D L r t bs w) = w := by
+    have := returns D L (St.all bs) (ok_all D bs ok) r t w fits (sound_all D L r t bs w snd.1)
+    rwa [back_all, run_all] at this
+  have foot : ∀ x ∈ bs.reverse.map St.back, ∀ c ∈ x.reads D ++ x.writes, c ∈ marks D bs := by
+    intro x m c q
+    simp only [List.mem_map, List.mem_reverse] at m
+    obtain ⟨y, my, rfl⟩ := m
+    simp only [marks, List.mem_flatMap]
+    refine ⟨y, my, ?_⟩
+    rcases List.mem_append.mp q with q | q
+    · exact List.mem_append.mpr (Or.inl ((reads_back D y c).mp q))
+    · exact List.mem_append.mpr (Or.inr ((writes_back y c).mp q))
+  have same : ∀ c ∈ marks D bs, runs D L r t rs (runs D L r t bs w) c = runs D L r t bs w c :=
+    fun c m => runs_keeps D L c rs (fun x mx => apart_not (hr x mx).1 m) r t _
+  have loc := runs_same D L (marks D bs) (bs.reverse.map St.back) foot r t (runs D L r t bs w) (runs D L r t rs (runs D L r t bs w)) same
+  by_cases m : a ∈ marks D bs
+  · rw [loc a m, ret]
+  · have nb : ∀ x ∈ bs, a ∉ x.writes := fun x mx q => m (by simp only [marks, List.mem_flatMap]; exact ⟨x, mx, List.mem_append.mpr (Or.inr q)⟩)
+    have nbb : ∀ x ∈ bs.reverse.map St.back, a ∉ x.writes := by
+      intro x mx q; simp only [List.mem_map, List.mem_reverse] at mx; obtain ⟨y, my, rfl⟩ := mx; exact nb y my ((writes_back y a).mp q)
+    rw [runs_keeps D L a _ nbb, runs_keeps D L a rs (fun x mx => (hr x mx).2), runs_keeps D L a bs nb]
+
+/-- a strung borrowing leaves what it was lent as it found it -/
+theorem strung_keeps (D : Decl) (L : Looks) (a : String) (s : St) : s.ok D = true → s.strung D a = true →
+    ∀ r t w, D.fits w → s.sound D L r t w → s.run D L r t w a = w a := by
+  intro ok h r t w fits snd
+  simp only [St.strung, List.any_eq_true] at h
+  obtain ⟨k, _, hk⟩ := h
+  simp only [strung_at, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hk
+  obtain ⟨hb, hr⟩ := hk
+  have fl := sound_flat D L r t s w snd
+  have okf := ok_flat D s ok
+  rw [run_flat]
+  generalize s.flat = l at hb hr fl okf ⊢
+  have hl : l = l.take k ++ ((l.drop k).take ((l.drop k).length - k) ++ (l.take k).reverse.map St.back) := by
+    rw [← hb, List.take_append_drop, List.take_append_drop]
+  rw [hl] at fl ⊢
+  refine strung_core D L a _ _ (fun x m => okf x (List.mem_of_mem_take m)) (fun x m => ?_) r t w fits fl
+  have g := hr x m
+  exact ⟨g.1, by simpa using g.2⟩
+
+/-- what a strung borrowing was lent is nothing again, whatever the numbers are -/
+theorem strung_nothing (D : Decl) (L : Looks) (a : String) (n : Nat) (s : St) (ok : s.ok D = true) (h : s.strung D a = true) (r : Names) (t : Tables) (w : World)
+    (fits : D.fits w) (z : ∀ k : Nat, k < n → w a [(k : Int)] = 0) (snd : s.sound D L r t w) : ∀ k : Nat, k < n → s.run D L r t w a [(k : Int)] = 0 :=
+  fun k q => by rw [strung_keeps D L a s ok h r t w fits snd]; exact z k q
+
+/-- what is left to the numbers of a run: all that `sound` asks, less what a strung borrowing settles by its form -/
+def St.left (D : Decl) (L : Looks) (r : Names) (t : Tables) : St → World → Prop
+  | .skip, _ | .act .., _ | .swap .., _ => True
+  | .trade a i m b j n, w => let p := vals r t w i; let q := vals r t w j; let z := rests (w a p) (m.val r t w) (w b q) (n.val r t w)
+      0 < m.val r t w ∧ 0 < n.val r t w ∧ (D.reg a).ring.fit z.1 = z.1 ∧ (D.reg b).ring.fit z.2 = z.2
+  | .seq s u, w => s.left D L r t w ∧ u.left D L r t (s.run D L r t w)
+  | .when c s, w => c.val r t w ≠ 0 → s.left D L r t w
+  | .let x e s, w => s.left D L (r.put x (e.val r t w)) t w
+  | .each u x n s, w => all_rounds (fun k v => s.left D L (r.put x k) t v) (fun k v => s.run D L (r.put x k) t v) u (n.val r t w).toNat w
+  | .once true a i c s, w => let p := vals r t w i; let now := D.now r t w a p
+      now ≠ D.before a ∧ w a p ≠ now ∧ (D.reg a).ring.fit now = now ∧ (w a p = D.before a ∧ c.val r t w ≠ 0 → s.left D L r t (w.put a p now))
+  | .once false a i c s, w => let p := vals r t w i; let now := D.now r t w a p
+      now ≠ D.before a ∧ (D.reg a).ring.fit (D.before a) = D.before a ∧ (w a p = now → s.left D L r t w ∧ c.val r t ((s.run D L r t w).put a p (D.before a)) ≠ 0) ∧ (w a p ≠ now → ¬ (w a p = D.before a ∧ c.val r t w ≠ 0))
+  | .given f l R ts s, w => s.left D L r (t.with ts (L f (vals r t w l) (handed D r t w R s.writes))) w
+  | .lend a n s, w => (∀ k : Nat, k < n → w a [(k : Int)] = 0) ∧ s.left D L r t w ∧ (s.strung D a = true ∨ ∀ k : Nat, k < n → s.run D L r t w a [(k : Int)] = 0)
+
+theorem all_rounds_imp {I : World → Prop} {P Q : Int → World → Prop} (f : Int → World → World) (imp : ∀ k w, I w → P k w → Q k w) (keep : ∀ k w, I w → Q k w → I (f k w)) (u : Bool) (n : Nat) :
+    ∀ w, I w → all_rounds P f u n w → all_rounds Q f u n w ∧ I (rounds f u n w) := by
+  cases u with
+  | true => induction n with
+    | zero => intro w i _; exact ⟨trivial, i⟩
+    | succ n ih =>
+        intro w i h; simp only [all_rounds, rounds] at h ⊢
+        obtain ⟨q, j⟩ := ih w i h.1
+        have g := imp n _ j h.2
+        exact ⟨⟨q, g⟩, keep n _ j g⟩
+  | false => induction n with
+    | zero => intro w i _; exact ⟨trivial, i⟩
+    | succ n ih =>
+        intro w i h; simp only [all_rounds, rounds] at h ⊢
+        have g := imp n w i h.1
+        obtain ⟨q, j⟩ := ih _ (keep n w i g) h.2
+        exact ⟨⟨g, q⟩, j⟩
+
+/-- what is left to a run is all that its way back needs -/
+theorem left_sound (D : Decl) (L : Looks) (s : St) : s.ok D = true → ∀ r t w, D.fits w → s.left D L r t w → s.sound D L r t w := by
+  induction s with
+  | skip | act _ _ _ _ | swap _ _ _ _ => intros; trivial
+  | trade a i m b j n => intro _ r t w _ h; exact h
+  | seq s u hs hu =>
+      intro ok r t w fits h
+      simp only [St.ok, Bool.and_eq_true] at ok
+      have a := hs ok.1 r t w fits h.1
+      exact ⟨a, hu ok.2 r t _ (run_fits D L s ok.1 r t w fits a) h.2⟩
+  | when c s hs => intro ok r t w fits h; simp only [St.ok, Bool.and_eq_true] at ok; exact fun q => hs ok.1 r t w fits (h q)
+  | «let» x e s hs => intro ok r t w fits h; simp only [St.ok, Bool.and_eq_true] at ok; exact hs ok.1 _ t w fits h
+  | each u x n s hs =>
+      intro ok r t w fits h; simp only [St.ok, Bool.and_eq_true] at ok
+      exact (all_rounds_imp (I := D.fits) _ (fun k v f p => hs ok.1 (r.put x k) t v f p) (fun k v f q => run_fits D L s ok.1 (r.put x k) t v f q) u _ w fits h).1
+  | once o a i c s hs =>
+      intro ok r t w fits h; simp only [St.ok, Bool.and_eq_true] at ok
+      cases o with
+      | true => exact ⟨h.1, h.2.1, h.2.2.1, fun q => hs ok.1.1.1.1 r t _ (put_fits D w a _ _ fits h.2.2.1) (h.2.2.2 q)⟩
+      | false => exact ⟨h.1, h.2.1, fun q => ⟨hs ok.1.1.1.1 r t w fits (h.2.2.1 q).1, (h.2.2.1 q).2⟩, h.2.2.2⟩
+  | given f l R ts s hs => intro ok r t w fits h; simp only [St.ok, Bool.and_eq_true] at ok; exact hs ok.1.1.1 r _ w fits h
+  | lend a n s hs =>
+      intro ok r t w fits h; simp only [St.ok] at ok
+      have snd := hs ok r t w fits h.2.1
+      exact ⟨h.1, snd, h.2.2.elim (fun g => strung_nothing D L a n s ok g r t w fits h.1 snd) id⟩
+
+/-- every way back, from what is left to the run -/
+theorem returns_left (D : Decl) (L : Looks) (s : St) (ok : s.ok D = true) (r : Names) (t : Tables) (w : World) (fits : D.fits w) (h : s.left D L r t w) :
+    s.back.run D L r t (s.run D L r t w) = w := returns D L s ok r t w fits (left_sound D L s ok r t w fits h)
+
 end glean
 
+#print axioms glean.cursor_bound
 #print axioms glean.returns
 #print axioms glean.back_back
 #print axioms glean.run_fits
 #print axioms glean.handed_still
 #print axioms glean.rests_return
+#print axioms glean.run_same
+#print axioms glean.flat_back
+#print axioms glean.strung_nothing
+#print axioms glean.left_sound
+#print axioms glean.returns_left

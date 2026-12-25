@@ -1,0 +1,31 @@
+Lean (version 4.35.0, arm64-apple-darwin24.6.0, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)
+r0 r1 the turn and the way back: 2,000 words of up to 12 letters on circles of 2 to 2^32 numbers, 0 failed
+r1 a lawful word is a bijection: 200 words, every state of each world, 0 failed
+r2 from form: 500 words with every argument exchanged for another settled by the same places, 0 failed
+r3 the meeting: 300 laws with an initial and a terminal set, 0 failed
+r4 what is lent comes back: 1,500 braids, each with a reading apart from it, 0 failed
+r5 harmony: 1,500 pairs of words that stand apart, 0 failed
+r6 the octave: 300 laws, each in every world of a nest of up to 16 worlds, 0 failed
+r6 worlds that keep time going out keep it coming back: 528 pairs of worlds, 0 failed
+r7 the contract kept: 1,500 ordinary programs of up to 9 wires, braided, read and unbraided, 0 failed
+r8 the fixed law: 300 laws run for up to 39 dates and back, 0 failed
+r8 the contract composes: 300 machines read at their boundaries, 0 failed
+r9 the bow: every one of the 40,346 bijections of worlds of one, two and three bits, 4 letters for each place, 0 failed
+r9 the bow: 2,000 bijections of a world of two places on a circle of three, 0 failed
+r10 a word and its turn: 5,000 words of the numerals and their turns, 0 failed
+r10 every even word that is its own turn is a word and its turn: 146,379 words looked at, 525 their own turn, 0 failed
+r10 the row of the figure: 29 turned reads 67, and 2967 is its own turn, 0 failed
+r10 one: 1,000 lawful words strung against their turns, and as many with a reading that is its own turn, 0 failed
+r10 what the places have in common: 1,500 words of takings and givings on whole numbers, 0 failed
+r10 the figure: 67 less 29, less 33, less 4 is 1; the place goes down to 33 and comes up to 4; and back, 0 failed
+r11 by twelves: 29 is two octaves and a fourth, 67 five octaves and a fifth, and 96 eight octaves; 100 is the eight octaves and a major third, 0 failed
+r11 the two mirrors: 2,800 words turned by both mirrors in either order; 29 reads 92 across and 76 down, and 92, 76 and 67 stand apart by 16, 9 and 25, 0 failed
+r11 above and below: what stands above and the word come to what stands below, for every word of two numerals under the hundred, 0 failed
+r11 only one: of 36 words of two numerals, 29 alone is a fourth with a fifth for its turn, stands at the squares, is summed where it turns and leaves a unit, 0 failed
+measured: 45 counts of the paper read again from the traces of frost and glean, 0 failed
+the figure in glean: three builds on one digest, the borrowing strung and asked nothing, the world closed with nothing foreign, glean 0.8.0, 0 failed
+the laws and worlds to be refused: 19 of glean's own, each refused in the words above it and nothing else said; the 19 the internet-draft names are these, letter for letter, 0 failed
+the kernel's own theorems: 6 reports of the kernel of glean 0.8.0 kept, on propext, Classical.choice and Quot.sound at most: what a strung borrowing was lent is nothing again, and what is left to a run is enough for every way back, 0 failed
+lean: 45 axiom reports kept, on propext and Quot.sound at most; 45 declarations named in the paper, 0 failed
+lean rebuilt: exit 0, 45 axiom reports the same as those kept, 0 failed
+receipt: the same as the one kept

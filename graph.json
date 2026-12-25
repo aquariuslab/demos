@@ -1,7 +1,7 @@
 {
  "schema": "glean.graph.v1",
  "name": "six instruments, one boundary",
- "says": "smoke, beach, brot, fluid, water and mountain exist to show one thing at its full size: everything seen is worked out inside one small fixed boundary, in registers that lose nothing, nested to any depth and crossed to any date. so every action of every instrument is a law of a closed world written in glean, or it is not there. a node below says what it does, what it needs, the theorems it stands on, what it erases at the boundary and what is measured of it. erasure is proved and stays at the boundary. rates are measured and stand in their own column. the two are never added. no node says that it is done: the tool works that out from the files as they stand, and a node passes only when everything it needs has passed.",
+ "says": "smoke, beach, brot, fluid, water and mountain exist to show one thing at its full size: a reversible program of any depth, run through one fixed boundary. an instrument is one nested world written in glean. its cursor, scalars and pairs within 4,096 bytes, is all it keeps. worlds within it are reached through the same cursor, kept once where they are equal and nowhere where they are at rest. a date is crossed on its rungs. every action is a law, its way back is printed from it, and one engine carries it as an instruction through one pbit bank and one qbit page. this graph fixes all of that before anything is built: which laws a world has, what each is given, which entry of the boundary does it, what crosses the boundary, and the gate that says so. everything else is the builder's: the numbers, the fns, the registers a world gives itself inside its 4,096 bytes, how fine the grain is and how true the light. erasure is proved and stays at the boundary. rates are measured and stand in their own column. the two are never added. no node says that it is done: the tool works that out from the files as they stand.",
  "theorems": {
   "a0": "contraction of a flow. a reduced law exists on what an observer keeps exactly when the look respects the flow, and then the look after n steps is n reduced steps after the look. a finite boundary bounds what is kept (aquarius 2.2.0, theorem a0)",
   "a1-a5": "a closed ellipsoid circulation solves the steady flow at every viscosity. each turn contracts to a circle with its own period, and with swirl it is a linear flow on a torus: a closed form at every time (theorems a1 to a5)",
@@ -22,31 +22,41 @@
   "glean.nest": "a law run in every world of a nest is a gate on qbit's coordinates, and its way back is the inverse gate, at every depth (glean, protocol.lean)",
   "glean.ladder": "n dates crossed on a ladder that lifts are n dates walked, in one rung for every one n is written with (glean, protocol.lean)",
   "glean.rotor": "a register turned by the same amount at every date lifts, is at any date in those rungs, and comes back (glean, protocol.lean)",
-  "glean.sight": "where what an observer keeps has a law of its own, n steps of the world and then the look is the look and then n steps of what he keeps (glean, protocol.lean)"
+  "glean.sight": "where what an observer keeps has a law of its own, n steps of the world and then the look is the look and then n steps of what he keeps (glean, protocol.lean)",
+  "glean.cursor": "a nested world is a cursor: every register is a scalar or the two children of a split, all of it fits in 4,096 bytes, and the c glean prints asserts the same (glean, step.lean, cursor_bound)",
+  "qbit.program": "at every depth, for every state and every finite list of operations with two-sided inverses, the nested run reads the same at every address as the flat one, and the program followed by its adjoint, in either order, returns the state (qbit, nested/proofs/Universal.lean, nested_program)",
+  "qbit.nest": "a skipped site has a zero high branch and a shared site one child for both. reading, acting and undoing on that form agree with the full tree at every depth (qbit, nested/proofs/Nest.lean)",
+  "qbit.butterfly": "sum and difference at a split are exact on integers and come back, with every phase an eighth of a turn (qbit, nested/proofs/Butterfly.lean)",
+  "pbit.window": "a stream of any length passes through one bank a window at a time. every word keeps its absolute address in either direction, and writes that can each be undone unwind from the end (pbit, proofs/lean/pbit_window.lean)",
+  "revertere": "a word and its way back, the word read from its end with every sign turned, make a sentence that leaves every place as it was. theorems r0 to r11 are the grammar of glean, checked in lean 4 on propext and quot.sound at most (revertere harmonia 1.1.0, zenodo 25614284)"
  },
  "nodes": [
   {
    "id": "l.kernel",
    "of": "language",
-   "does": "one theorem for every law: out and back is where it began",
+   "does": "one theorem for every law: out and back is where it began. and one for every nested world: its cursor fits",
    "by": [
-    "glean.returns"
+    "glean.returns",
+    "glean.cursor",
+    "revertere"
    ],
    "erases": "0 bits",
    "gate": [
     {
      "pinned": {
-      "stack/glean/step.lean": "1431be5a8fb87159d528f27d43c2dd0ba421a38a32aa2e385bc2b31ed77b9ffd"
+      "stack/glean/step.lean": "415e427ad4587cba463821596502f044b7f75cd165182261f118f8f1148256f6"
      }
     },
     {
      "theorem": "stack/glean/step.lean",
      "names": [
+      "glean.cursor_bound",
       "glean.returns",
       "glean.back_back",
       "glean.run_fits",
       "glean.handed_still",
-      "glean.rests_return"
+      "glean.rests_return",
+      "glean.strung_nothing"
      ]
     }
    ]
@@ -54,7 +64,7 @@
   {
    "id": "l.state",
    "of": "language",
-   "does": "qbit's arbitrary state, held byte for byte at its commit",
+   "does": "qbit's arbitrary state, held byte for byte at its commit: split and join are inverses at every depth",
    "by": [
     "qbit.state"
    ],
@@ -116,9 +126,49 @@
   {
    "id": "l.speak",
    "of": "language",
-   "does": "the language itself: closed worlds, fns, laws that name what they are given, rungs, and the seal",
+   "does": "the language itself: nested worlds, fns, laws that name what they are given, rungs, and the seal that says what a world is made of",
    "needs": [
     "l.protocol"
+   ],
+   "by": [
+    "glean.returns",
+    "glean.cursor"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "pinned": {
+     "stack/glean/speak.lean": "a09c026d5118a96bbcf2c841d5c2b6d484d134cff5bce2a6d2798cf90cab6c06",
+     "stack/glean/graph.py": "35426333bbcd09bfb91d8e37187fcd3f2a01b843b34c65962db7f35e60f649f7"
+    }
+   }
+  },
+  {
+   "id": "l.refuses",
+   "of": "language",
+   "does": "a world that keeps a vector, a matrix, a wire it borrowed or a table from outside is refused where it stands, in words its author can act on. so is a law that leaves its world",
+   "needs": [
+    "l.speak"
+   ],
+   "by": [
+    "glean.cursor",
+    "glean.returns"
+   ],
+   "erases": "nothing is printed for what is refused",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "refuses"
+    ],
+    "says": "^language: [0-9]+ worlds and laws were refused, each in its own words, and 0 were let through$"
+   }
+  },
+  {
+   "id": "l.designated",
+   "of": "language",
+   "does": "one file reads a seal against this graph: which laws a world has, what each is given, and which entry of the boundary does it",
+   "needs": [
+    "l.speak"
    ],
    "by": [
     "glean.returns"
@@ -126,99 +176,223 @@
    "erases": "0 bits",
    "gate": {
     "pinned": {
-     "stack/glean/speak.lean": "6ca258106df1b8fe3cc42e4acf7792cc95a3e80794913b9efad064b6bf25c67d",
-     "stack/glean/graph.py": "35426333bbcd09bfb91d8e37187fcd3f2a01b843b34c65962db7f35e60f649f7"
+     "tools/world.py": "aae1ef44d763b513db8dfbe4d4299e31de25e4e958a52fdb39b19e661b73700f"
     }
    }
   },
   {
-   "id": "k.liquidlight",
+   "id": "k.lock",
    "of": "stack",
-   "does": "liquidlight, held byte for byte at the commit the lock names",
+   "does": "every file of the stack is the file its lock names, byte for byte, at the commit beside it. nothing in stack/ is edited here",
    "by": [
-    "softerspace"
+    "ledger"
    ],
    "erases": "0 bits",
+   "measures": "files",
    "gate": {
-    "pinned": {
-     "stack/liquidlight_core.c": "85a6bf6ba0044f8cbe922346d693e2f9482f11bc2a33aaf2a0e83e241bb05f6c",
-     "stack/liquidlight_core.h": "5693810992181c4ee921128952bbfaf699d958832f0c823e1492bb96e58951cf",
-     "stack/liquidlight_query.h": "3f7adb4b7c128465413a7d0c64542b47d8d2fba6b26decab692f03d3daf5b4b1",
-     "stack/liquidlight_tables.h": "689c9674173dca62934125a5000a589559f2db2faba1b97e1b6f9da9baebf9e7"
-    }
+    "run": [
+     "make",
+     "-s",
+     "stack"
+    ],
+    "says": "^stack: [0-9]+ files, each the one its lock names$"
    }
   },
   {
-   "id": "k.softshell",
+   "id": "k.qbit",
    "of": "stack",
-   "does": "softshell, held byte for byte at the commit the lock names",
+   "does": "qbit's nested runner, whole: the page, the tape, the branches, the kernel and the readout",
+   "needs": [
+    "k.lock"
+   ],
    "by": [
-    "softerspace"
+    "qbit.program",
+    "qbit.state"
    ],
    "erases": "0 bits",
    "gate": {
     "pinned": {
-     "stack/softshell_core.c": "67a166ae497c28cfdedd7fe40125cddf130c6c230bfc1dbef82359e16c19604f",
-     "stack/softshell_core.h": "49a02ee2409e81e89c65410f83e240edce5745ff7b9ce4e448e2a4880748fa58"
-    }
-   }
-  },
-  {
-   "id": "k.softpoint",
-   "of": "stack",
-   "does": "softpoint, held byte for byte at the commit the lock names",
-   "by": [
-    "softerspace"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "pinned": {
-     "stack/softpoint.c": "1e4f340500f3ebb02ab414416b1b86bd37bf168b3b40143d3c6b9ac5043cd353",
-     "stack/softpoint.h": "39774feae2c6e223d920c54dbafc3754b783c3e2fb6b0655930431e80b1ae24f"
+     "stack/qbit/nested/boundary.c": "1775cbc56381c1e3b54797d536b25bfc235ed967a2aa8c4f88df3f135c1f8aff",
+     "stack/qbit/nested/boundary.h": "a2b280fcf1637788adebbdc509c5e0c637e7913faf6d59543ee57a9ea69fb438",
+     "stack/qbit/nested/tape.c": "6ef4c240cfa96ecb329705a0e1f136a7ed2eb207e1d8539cf8bb850f5f6b88e2",
+     "stack/qbit/nested/tape.h": "2d73454d1bb102d8d3a6ec43bad72fd320e73f421bb80b60f9fcdfcf686d17c6",
+     "stack/qbit/nested/graph.c": "d9bb4e0eaf0531fc98545e7a655b8ed3e4b5311cecf96028247b35ca75db6677",
+     "stack/qbit/nested/graph.h": "cac0a13d809c210fcd274c2cd0d7149f6d1596119af9dd18bef0104d3e0c5c67",
+     "stack/qbit/nested/qrun.c": "3a0f5fb019e195537e35013a5e2b413d9e48a07cbe483657fae4481969fd6667",
+     "stack/qbit/nested/qrun.h": "162f663a57f3eb9627907d8c16cd7fb5738efa8e57af491dfba3e05ccc8f4da3",
+     "stack/qbit/nested/observe.c": "2131aec409868df0e38fc709c63eb2ef1c08a2411604090d0aae34d513b2cea4",
+     "stack/qbit/nested/main.c": "63c23f1e69c962b1698f17ff1a91335b594ef07e91f792dac47a39702c8cd058",
+     "stack/qbit/nested/native/qbit/qbit.h": "31633aa7fdc22c2795dafeb8a59a81ba6577bbded6655d358b5d5b175cc29417"
     }
    }
   },
   {
    "id": "k.pbit",
    "of": "stack",
-   "does": "pbit, held byte for byte at the commit the lock names",
+   "does": "pbit, whole: the bank, and the window that carries a stream of any length through it",
+   "needs": [
+    "k.lock"
+   ],
    "by": [
+    "pbit.window",
     "softerspace"
    ],
    "erases": "0 bits",
    "gate": {
     "pinned": {
-     "stack/pbit_core.c": "40bbb6f7d1b45466ed3dc633fe73106d36d32521bd65866c01f80ce7167bf3a6",
-     "stack/pbit_core.h": "158101b137028a82bed2f5a931817e567a7258b83c1b316c380c5fc7cf35ab6a"
+     "stack/qbit/nested/native/pbit/pbit_core.c": "40bbb6f7d1b45466ed3dc633fe73106d36d32521bd65866c01f80ce7167bf3a6",
+     "stack/qbit/nested/native/pbit/pbit_core.h": "158101b137028a82bed2f5a931817e567a7258b83c1b316c380c5fc7cf35ab6a",
+     "stack/qbit/nested/native/pbit/pbit_window.h": "6620c5341a6ae6edac1d64e6f5dc20ea97216b20a34e73757fb3eeab696393b2"
     }
    }
   },
   {
-   "id": "k.qbit",
+   "id": "k.root",
    "of": "stack",
-   "does": "qbit, held byte for byte at the commit the lock names",
+   "does": "the root's own law, printed by glean both ways: a plan that uncomputes, and a root moved by what changed. no list of old roots is kept",
+   "needs": [
+    "l.speak",
+    "k.lock"
+   ],
    "by": [
-    "qbit.state"
+    "glean.returns",
+    "glean.cursor",
+    "qbit.program"
+   ],
+   "erases": "0 bits",
+   "gate": [
+    {
+     "seal": "stack/qbit/nested/circuit.lean",
+     "laws": [
+      "plan",
+      "moveRoot"
+     ]
+    },
+    {
+     "printed": "stack/qbit/nested/generated/circuit.inc",
+     "from": "stack/qbit/nested/circuit.lean"
+    }
+   ]
+  },
+  {
+   "id": "k.program",
+   "of": "stack",
+   "does": "the program theorem: any finite list of operations with inverses, at any depth, reads the same at every address and returns",
+   "needs": [
+    "l.state"
+   ],
+   "by": [
+    "qbit.program"
+   ],
+   "erases": "0 bits at any depth",
+   "gate": {
+    "theorem": "stack/qbit/nested/proofs/Universal.lean",
+    "names": [
+     "Universal.nested_program",
+     "Universal.read_run",
+     "Universal.run_rewind",
+     "Universal.run_restore",
+     "Universal.adjoint_twice"
+    ]
+   }
+  },
+  {
+   "id": "k.branches",
+   "of": "stack",
+   "does": "branches kept once: a skipped site and a shared site read, act and undo as the full tree does",
+   "needs": [
+    "l.state"
+   ],
+   "by": [
+    "qbit.nest"
    ],
    "erases": "0 bits",
    "gate": {
-    "pinned": {
-     "stack/qbit.c": "0d23ede6ef36d3365c8ff80a470441921a55e3aa0ff5dd99437513ef2ee54549",
-     "stack/qbit.h": "31633aa7fdc22c2795dafeb8a59a81ba6577bbded6655d358b5d5b175cc29417",
-     "stack/exact.inc": "aacda1bcb6c487f5188fd5f7b1232d92d41b14f274af21757c72dfde717e6d61"
-    }
+    "theorem": "stack/qbit/nested/proofs/Nest.lean",
+    "names": [
+     "Nest.sharing",
+     "Nest.absent_high",
+     "Nest.read_X",
+     "Nest.undo_word",
+     "Nest.recover_reads"
+    ]
+   }
+  },
+  {
+   "id": "k.butterfly",
+   "of": "stack",
+   "does": "sum and difference at a split, exact and returned: what interference is made of",
+   "by": [
+    "qbit.butterfly"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "theorem": "stack/qbit/nested/proofs/Butterfly.lean",
+    "names": [
+     "Butterfly.backward_forward",
+     "Butterfly.forward_backward",
+     "Butterfly.recover",
+     "Butterfly.phase_eight"
+    ]
+   }
+  },
+  {
+   "id": "k.window",
+   "of": "stack",
+   "does": "the window: progress, absolute addresses, order and rewind, for a stream of any length",
+   "by": [
+    "pbit.window"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "theorem": "stack/pbit/pbit_window.lean",
+    "names": [
+     "pbit.window.window_progress",
+     "pbit.window.window_addresses",
+     "pbit.window.window_order",
+     "pbit.window.window_rewind"
+    ]
+   }
+  },
+  {
+   "id": "k.runs",
+   "of": "stack",
+   "does": "qbit's own runner, built here from the locked files, takes its programs out and back through one page and one bank",
+   "needs": [
+    "k.qbit",
+    "k.pbit",
+    "k.root"
+   ],
+   "by": [
+    "qbit.program",
+    "pbit.window",
+    "a19,c8.1"
+   ],
+   "erases": "what crosses the page is all that is ever erased",
+   "measures": "programs returned",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "stack.journey"
+    ],
+    "says": "^stack: [0-9]+ programs out and back through one page of 4096 bytes and one bank of 237600, each returned$"
    }
   },
   {
    "id": "o.shim",
    "of": "boundary",
-   "does": "one shim for all six: the memory, and boot, date, cross, back, touch, band and line",
+   "does": "one engine for all six: the page, the bank and the worlds, and boot, date, cross, back, touch, band and line",
    "needs": [
-    "l.speak"
+    "l.speak",
+    "k.qbit",
+    "k.pbit",
+    "k.root"
    ],
    "by": [
     "a19,c8.1",
-    "softerspace"
+    "softerspace",
+    "qbit.program"
    ],
    "erases": "what crosses here is all that is ever erased",
    "gate": {
@@ -230,12 +404,188 @@
    }
   },
   {
-   "id": "o.point",
+   "id": "o.sources",
    "of": "boundary",
-   "does": "a touch comes in through softpoint and is laid in registers by a law",
+   "does": "the engine is built from its two files, the one law glean printed and the stack as it is locked, and from nothing else",
    "needs": [
-    "o.shim",
-    "k.softpoint"
+    "o.shim"
+   ],
+   "by": [
+    "glean.returns",
+    "qbit.program"
+   ],
+   "erases": "0 bits",
+   "measures": "files",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.sources"
+    ],
+    "says": "^boundary: built from 2 files of the engine, 1 printed law and [0-9]+ of the stack, and nothing else$"
+   }
+  },
+  {
+   "id": "o.page",
+   "of": "boundary",
+   "does": "what stands between calls stands in one qbit page of 4,096 bytes: the root, the clock and a window of 41 instructions, intact at every transfer",
+   "needs": [
+    "o.shim"
+   ],
+   "by": [
+    "a19,c8.1",
+    "qbit.program"
+   ],
+   "erases": "what crosses the page is all that is ever erased",
+   "measures": "bytes of page",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.page"
+    ],
+    "says": "^boundary: one page of 4096 bytes, intact at [0-9]+ transfers$"
+   }
+  },
+  {
+   "id": "o.window",
+   "of": "boundary",
+   "does": "an instruction comes in through one pbit bank, a window at a time. the bank is read back, rewound and found empty and intact",
+   "needs": [
+    "o.page"
+   ],
+   "by": [
+    "pbit.window"
+   ],
+   "erases": "0 bits",
+   "measures": "words rewound",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.window"
+    ],
+    "says": "^boundary: [0-9]+ instructions through one bank of 237600 bytes, [0-9]+ words rewound, the bank empty and intact$"
+   }
+  },
+  {
+   "id": "o.instruction",
+   "of": "boundary",
+   "does": "an action is one instruction of three words: which law (0 lays, 1 crosses, 2 touches), what it is given, packed into one word, and nothing. the engine does nothing else to a world",
+   "needs": [
+    "o.window"
+   ],
+   "by": [
+    "qbit.program",
+    "a14,a15,a22a"
+   ],
+   "erases": "one instruction in",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.instruction"
+    ],
+    "says": "^boundary: 3 instructions of 3 words are let in and [0-9]+ others are turned away$"
+   }
+  },
+  {
+   "id": "o.root",
+   "of": "boundary",
+   "does": "a single root selects the state. every instruction takes that root to the next one, and the same instruction read from its end takes it back",
+   "needs": [
+    "o.instruction"
+   ],
+   "by": [
+    "qbit.program",
+    "glean.returns",
+    "revertere"
+   ],
+   "erases": "0 bits",
+   "measures": "instructions out and back",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.root"
+    ],
+    "says": "^boundary: [0-9]+ instructions out and back, the root, the clock and the page returned$"
+   }
+  },
+  {
+   "id": "o.store",
+   "of": "boundary",
+   "does": "a world is kept under the digest of what it is: equal worlds once, and a world at rest nowhere",
+   "needs": [
+    "o.root"
+   ],
+   "by": [
+    "qbit.nest",
+    "qbit.state"
+   ],
+   "erases": "0 bits",
+   "measures": "worlds kept",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.store"
+    ],
+    "says": "^boundary: [0-9]+ worlds asked for, [0-9]+ kept, a world at rest kept nowhere$"
+   }
+  },
+  {
+   "id": "o.within",
+   "of": "boundary",
+   "does": "a world within a world is reached through the same cursor. a touch is handed down to it and a ray looks down into it, to any depth, and what went down comes back",
+   "needs": [
+    "o.store"
+   ],
+   "by": [
+    "glean.nest",
+    "qbit.program",
+    "softerspace"
+   ],
+   "erases": "one ask a world, the same at every depth",
+   "measures": "worlds deep",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.within"
+    ],
+    "says": "^boundary: a touch handed down [0-9]+ worlds and back, returned to the byte$"
+   }
+  },
+  {
+   "id": "o.when",
+   "of": "boundary",
+   "does": "a world within is crossed to the observer's date when it is looked at. until then it is not moved",
+   "needs": [
+    "o.within"
+   ],
+   "by": [
+    "glean.sight",
+    "a0",
+    "glean.ladder"
+   ],
+   "erases": "0 bits",
+   "measures": "worlds crossed when seen",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.when"
+    ],
+    "says": "^boundary: [0-9]+ worlds within crossed to the date when seen, 0 moved before$"
+   }
+  },
+  {
+   "id": "o.touch",
+   "of": "boundary",
+   "does": "a touch comes in as it happened: set down, moved or lifted, which finger, and where. what it means is the instrument's law",
+   "needs": [
+    "o.instruction"
    ],
    "by": [
     "a14,a15,a22a",
@@ -253,19 +603,102 @@
    }
   },
   {
-   "id": "o.light",
+   "id": "o.kinds",
    "of": "boundary",
-   "does": "pixels go out through the liquidlight lattice, a band at a time, on any lane",
+   "does": "a touch says what the hand did and nothing more: 0 set down, 1 moved, 2 lifted, and 4 more for the second finger. where is in device pixels from the top left",
    "needs": [
-    "o.shim",
-    "k.liquidlight"
+    "o.touch"
    ],
    "by": [
-    "a20",
-    "a22b,a26"
+    "a14,a15,a22a"
+   ],
+   "erases": "one touch record in",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.kinds"
+    ],
+    "says": "^boundary: 6 kinds of touch are handed in as they happen and [0-9]+ others are turned away$"
+   }
+  },
+  {
+   "id": "o.tick",
+   "of": "boundary",
+   "does": "a date is a 120th of a second, counted from when the world was laid. the page crosses as many as have passed and never asks a world the time",
+   "needs": [
+    "o.root"
+   ],
+   "by": [
+    "a21",
+    "glean.ladder"
+   ],
+   "erases": "0 bits",
+   "measures": "dates crossed",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.tick"
+    ],
+    "says": "^boundary: a date is 1/120 s, and [0-9]+ frames crossed exactly the dates that passed$"
+   }
+  },
+  {
+   "id": "o.ask",
+   "of": "boundary",
+   "does": "a law that looks or reaches into a world within leaves in rec which of the two it is and where. the engine reads that and nothing else, and goes down",
+   "needs": [
+    "o.within"
+   ],
+   "by": [
+    "glean.nest",
+    "a19,c8.1"
+   ],
+   "erases": "one ask a world, the same at every depth",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.ask"
+    ],
+    "says": "^boundary: [0-9]+ asks read from rec, each one of two worlds and a place, and nothing else read$"
+   }
+  },
+  {
+   "id": "o.pixel",
+   "of": "boundary",
+   "does": "a pixel is what one observer leaves in lit: red, green, blue and full cover in 32 bits, as the screen takes them. lit is empty again before the next observer looks",
+   "needs": [
+    "o.root"
+   ],
+   "by": [
+    "a0",
+    "glean.sight"
+   ],
+   "erases": "one pixel out",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.pixel"
+    ],
+    "says": "^boundary: a pixel out is 32 bits of lit, and lit was empty before each of [0-9]+ observers$"
+   }
+  },
+  {
+   "id": "o.band",
+   "of": "boundary",
+   "does": "pixels go out a band at a time, on any lane. each is what one observer left in lit",
+   "needs": [
+    "o.pixel"
+   ],
+   "by": [
+    "a0",
+    "glean.sight",
+    "a24"
    ],
    "erases": "one band of pixels out",
-   "measures": "rows a band",
    "gate": {
     "run": [
      "make",
@@ -276,12 +709,96 @@
    }
   },
   {
+   "id": "o.still",
+   "of": "boundary",
+   "does": "a square where nothing an observer keeps has changed is not asked. the world says so, and the engine holds it to it",
+   "needs": [
+    "o.band"
+   ],
+   "by": [
+    "a0",
+    "glean.sight"
+   ],
+   "erases": "0 bits, and no band out",
+   "measures": "squares asked anyway",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.still"
+    ],
+    "says": "^boundary: [0-9]+ squares at rest were asked anyway and 0 pixels differed$"
+   }
+  },
+  {
+   "id": "o.lanes",
+   "of": "boundary",
+   "does": "a lane is the same engine over again: it takes the same instructions and holds the same root",
+   "needs": [
+    "o.root"
+   ],
+   "by": [
+    "a24",
+    "qbit.program"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.lanes"
+    ],
+    "says": "^boundary: [0-9]+ lanes took [0-9]+ instructions and hold one root$"
+   }
+  },
+  {
+   "id": "o.silicon",
+   "of": "boundary",
+   "does": "bytes on silicon are counted and never estimated: the page, the bank, the cursor and every world kept",
+   "needs": [
+    "o.store"
+   ],
+   "by": [
+    "ledger",
+    "a19,c8.1"
+   ],
+   "erases": "nothing",
+   "measures": "bytes on silicon",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.silicon"
+    ],
+    "says": "^boundary: [0-9]+ bytes on silicon: a page of 4096, a bank of 237600, a cursor of [0-9]+ and [0-9]+ worlds kept$"
+   }
+  },
+  {
+   "id": "o.cut",
+   "of": "boundary",
+   "does": "the page is the boundary and nothing more: one document, one script and one lane for all six",
+   "needs": [
+    "o.shim"
+   ],
+   "by": [
+    "a19,c8.1"
+   ],
+   "erases": "what crosses here is all that is ever erased",
+   "gate": {
+    "only": "cut/*",
+    "files": [
+     "cut/cut.mjs",
+     "cut/lane.mjs",
+     "cut/page.html"
+    ]
+   }
+  },
+  {
    "id": "o.shell",
    "of": "boundary",
-   "does": "the document is softshell's tree, one for all six",
+   "does": "one document for all six",
    "needs": [
-    "o.shim",
-    "k.softshell"
+    "o.cut"
    ],
    "by": [
     "a20"
@@ -298,43 +815,94 @@
    }
   },
   {
-   "id": "o.sites",
+   "id": "o.blind",
    "of": "boundary",
-   "does": "registers are qbit registers: what a touch sets is a flipped site",
+   "does": "the page does not know which instrument it carries. none of them is named in it",
    "needs": [
-    "o.shim",
-    "k.qbit",
-    "l.state"
-   ],
-   "by": [
-    "qbit.state"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "run": [
-     "make",
-     "-s",
-     "boundary.sites"
-    ],
-    "says": "^boundary: [0-9]+ sites, each touch a flip, returned to the byte$"
-   }
-  },
-  {
-   "id": "o.page",
-   "of": "boundary",
-   "does": "the page is the boundary and nothing more: one script and one lane for all six",
-   "needs": [
-    "o.shim"
+    "o.cut"
    ],
    "by": [
     "a19,c8.1"
    ],
-   "erases": "what crosses here is all that is ever erased",
+   "erases": "nothing",
    "gate": {
-    "only": "cut/*.mjs",
-    "files": [
-     "cut/cut.mjs",
-     "cut/lane.mjs"
+    "absent": "smoke|beach|brot|fluid|water|mountain",
+    "in": [
+     "cut/*"
+    ]
+   }
+  },
+  {
+   "id": "o.raw",
+   "of": "boundary",
+   "does": "the page works nothing out. it hands touches in as they come and puts pixels up as they come out",
+   "needs": [
+    "o.cut"
+   ],
+   "by": [
+    "a19,c8.1"
+   ],
+   "erases": "nothing",
+   "gate": {
+    "absent": "Math\\.|\\bsin\\b|\\bcos\\b|sqrt|atan|gesture|velocity|inertia|easing",
+    "in": [
+     "cut/*"
+    ]
+   }
+  },
+  {
+   "id": "o.bare",
+   "of": "boundary",
+   "does": "no control is the page's: no button, no slider, no label. what is pressed is in the picture, drawn by a law and pressed through a law",
+   "needs": [
+    "o.cut"
+   ],
+   "by": [
+    "a19,c8.1"
+   ],
+   "erases": "nothing",
+   "gate": {
+    "absent": "<button|<input|<select|<label|<a\\s|onclick",
+    "in": [
+     "cut/*"
+    ]
+   }
+  },
+  {
+   "id": "o.line",
+   "of": "boundary",
+   "does": "the page writes one line and nothing else: frames a second, kilobytes on silicon, contact points",
+   "needs": [
+    "o.cut"
+   ],
+   "by": [
+    "ledger"
+   ],
+   "erases": "three numbers out",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "boundary.line"
+    ],
+    "says": "^boundary: the line is 3 numbers, and the document says nothing else$"
+   }
+  },
+  {
+   "id": "o.open",
+   "of": "boundary",
+   "does": "nothing stands around the picture: no frame, no border and no margin. the picture is the whole view",
+   "needs": [
+    "o.cut"
+   ],
+   "by": [
+    "ledger"
+   ],
+   "erases": "nothing",
+   "gate": {
+    "absent": "border|outline|box-shadow|margin:\\s*[1-9]|padding:\\s*[1-9]",
+    "in": [
+     "cut/*"
     ]
    }
   },
@@ -343,7 +911,7 @@
    "of": "boundary",
    "does": "edge to edge in safari: nothing is fixed over the view",
    "needs": [
-    "o.page"
+    "o.cut"
    ],
    "by": [
     "ledger"
@@ -352,8 +920,7 @@
    "gate": {
     "absent": "position:\\s*fixed",
     "in": [
-     "cut/*.html",
-     "cut/*.mjs"
+     "cut/*"
     ]
    }
   },
@@ -362,7 +929,7 @@
    "of": "boundary",
    "does": "the address stays what it was: no action is written into it",
    "needs": [
-    "o.page"
+    "o.cut"
    ],
    "by": [
     "ledger"
@@ -371,8 +938,7 @@
    "gate": {
     "absent": "location\\.hash\\s*=|pushState|replaceState",
     "in": [
-     "cut/*.html",
-     "cut/*.mjs"
+     "cut/*"
     ]
    }
   },
@@ -381,7 +947,7 @@
    "of": "boundary",
    "does": "no shader, no mesh, no framework and no beacon anywhere",
    "needs": [
-    "o.page"
+    "o.cut"
    ],
    "by": [
     "ledger"
@@ -390,8 +956,7 @@
    "gate": {
     "absent": "getContext\\(['\\\"]webgl|createShader|gl_FragColor|from ['\\\"]three|\\breact\\b|googletagmanager|gtag\\(|sendBeacon",
     "in": [
-     "cut/*.html",
-     "cut/*.mjs",
+     "cut/*",
      "native/*"
     ]
    }
@@ -399,65 +964,103 @@
   {
    "id": "o.rate",
    "of": "boundary",
-   "does": "no cap: a frame is asked whenever the screen can show one",
+   "does": "no cap: a frame is asked whenever the screen can show one, at every pixel it has",
    "needs": [
-    "o.page"
+    "o.cut"
    ],
    "by": [
     "ledger"
    ],
    "erases": "nothing",
    "gate": {
-    "absent": "1000\\s*/\\s*60|fps\\s*[:=]\\s*60|maxFps|frameCap",
+    "absent": "1000\\s*/\\s*60|fps\\s*[:=]\\s*60|maxFps|frameCap|setTimeout|setInterval",
     "in": [
-     "cut/*.html",
-     "cut/*.mjs"
+     "cut/*"
     ]
    }
   },
   {
    "id": "s.world",
    "of": "smoke",
-   "does": "the whole of smoke is one closed world: its registers, its fns and its laws, and nothing glean did not print",
+   "does": "the whole of smoke is one nested world: a cursor of scalars and pairs within 4,096 bytes, its fns and its laws, and nothing glean did not print",
    "needs": [
-    "l.speak"
+    "l.speak",
+    "l.designated"
    ],
    "by": [
+    "glean.cursor",
     "glean.returns",
     "qbit.state"
    ],
    "erases": "0 bits; every byte is a register's",
+   "measures": "bytes of cursor",
    "gate": {
-    "seal": "law/smoke.lean"
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "world"
+    ],
+    "says": "^smoke: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
    }
   },
   {
-   "id": "s.air",
+   "id": "s.registers",
    "of": "smoke",
-   "does": "the air is a nest of closed circulations, each a turn with its own clock",
+   "does": "what the boundary reads is here under its own names: the two worlds within, the date, the view, the record that crosses and the pixel on its way out",
    "needs": [
     "s.world"
    ],
    "by": [
-    "a1-a5",
-    "softerspace",
-    "glean.nest"
+    "glean.cursor",
+    "a19,c8.1"
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/smoke.lean",
-    "laws": [
-     "airs"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "registers"
+    ],
+    "says": "^smoke: the boundary reads child, t, wide, tall, fine, rec and lit, each as it is declared$"
+   }
+  },
+  {
+   "id": "s.lays",
+   "of": "smoke",
+   "does": "the view is laid: how wide and how tall in device pixels, and how many of them make a css pixel",
+   "needs": [
+    "s.world",
+    "s.registers"
+   ],
+   "by": [
+    "a14,a15,a22a"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "law",
+     "lays",
+     "across",
+     "down",
+     "f",
+     "by",
+     "boundary"
+    ],
+    "says": "^smoke: lays\\(across, down, f\\) is a law of the world, an entry of the boundary$"
    }
   },
   {
    "id": "s.rungs",
    "of": "smoke",
-   "does": "any date of the air is as many rungs away as it has ones",
+   "does": "any date of the air, the ember and the ash is as many rungs away as it has ones",
    "needs": [
     "s.world",
-    "s.air"
+    "s.registers"
    ],
    "by": [
     "a21",
@@ -466,40 +1069,57 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/smoke.lean",
-    "laws": [
-     "crosses"
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "law",
+     "crosses",
+     "n",
+     "by",
+     "boundary",
+     "rung"
     ],
-    "rungs": 1
+    "says": "^smoke: crosses\\(n\\) is a law of the world, an entry of the boundary on its rungs$"
    }
   },
   {
-   "id": "s.parcel",
+   "id": "s.air",
    "of": "smoke",
-   "does": "a parcel of smoke is an address in the nest. where it is at a date is worked out from the turns, and it is kept nowhere",
+   "does": "the still air is a nest of closed circulations, each a turn with its own clock. rung j turns every one of them 2^j dates",
    "needs": [
     "s.world",
-    "s.air"
+    "s.rungs"
    ],
    "by": [
-    "a0",
-    "glean.sight"
+    "a1-a5",
+    "softerspace",
+    "glean.nest",
+    "glean.rotor"
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/smoke.lean",
-    "fns": [
-     "place"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "law",
+     "airs",
+     "j",
+     "by",
+     "crosses",
+     "rung"
+    ],
+    "says": "^smoke: airs\\(j\\) is a law of the world, done by crosses on its rungs$"
    }
   },
   {
    "id": "s.rise",
    "of": "smoke",
-   "does": "heat lifts it: the plume is a turn that rises at its own rate",
+   "does": "heat lifts the plume: a turn that climbs at its own rate",
    "needs": [
     "s.world",
-    "s.air"
+    "s.rungs"
    ],
    "by": [
     "a1-a5",
@@ -507,57 +1127,55 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/smoke.lean",
-    "laws": [
-     "rises"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "law",
+     "rises",
+     "j",
+     "by",
+     "crosses",
+     "rung"
+    ],
+    "says": "^smoke: rises\\(j\\) is a law of the world, done by crosses on its rungs$"
    }
   },
   {
    "id": "s.ember",
    "of": "smoke",
-   "does": "the ember burns down the rod, faster on a draw",
-   "needs": [
-    "s.world"
-   ],
-   "by": [
-    "a14,a15,a22a"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/smoke.lean",
-    "laws": [
-     "burns"
-    ]
-   }
-  },
-  {
-   "id": "s.rod",
-   "of": "smoke",
-   "does": "paper, tobacco and filter: every grain is an address on the rod, and what it is follows from where the ember has been",
+   "does": "the ember burns down the rod at the rate the draw sets",
    "needs": [
     "s.world",
-    "s.ember"
+    "s.rungs"
    ],
    "by": [
-    "a23",
-    "a0"
+    "a14,a15,a22a",
+    "glean.rotor"
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/smoke.lean",
-    "fns": [
-     "grain"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "law",
+     "burns",
+     "j",
+     "by",
+     "crosses",
+     "rung"
+    ],
+    "says": "^smoke: burns\\(j\\) is a law of the world, done by crosses on its rungs$"
    }
   },
   {
    "id": "s.ash",
    "of": "smoke",
-   "does": "ash breaks from the rod, falls with its weight and its momentum and rubs on the air. friction trades digits with the heat",
+   "does": "ash grows behind the ember and lets go when it outweighs its hold. its fall has its own clock",
    "needs": [
     "s.world",
-    "s.rod"
+    "s.rungs"
    ],
    "by": [
     "glean.returns",
@@ -565,122 +1183,27 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/smoke.lean",
-    "laws": [
-     "ashes"
-    ]
-   }
-  },
-  {
-   "id": "s.pull",
-   "of": "smoke",
-   "does": "hold to draw: the ember brightens and the smoke is pulled back into the cavity behind the view",
-   "needs": [
-    "s.world",
-    "s.air",
-    "s.ember"
-   ],
-   "by": [
-    "a1-a5",
-    "a19,c8.1"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/smoke.lean",
-    "laws": [
-     "pulls"
-    ]
-   }
-  },
-  {
-   "id": "s.puff",
-   "of": "smoke",
-   "does": "let go to puff: a ring is let out forward, a closed circulation set down at its date",
-   "needs": [
-    "s.world",
-    "s.pull"
-   ],
-   "by": [
-    "a1-a5",
-    "a14,a15,a22a"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/smoke.lean",
-    "laws": [
-     "puffs"
-    ]
-   }
-  },
-  {
-   "id": "s.again",
-   "of": "smoke",
-   "does": "a pull taken up again before the last puff has settled joins it. nothing drops to the bottom between",
-   "needs": [
-    "s.world",
-    "s.puff"
-   ],
-   "by": [
-    "glean.returns"
-   ],
-   "erases": "0 bits",
-   "measures": "dates between pulls",
-   "gate": {
     "run": [
-     "make",
-     "-s",
-     "smoke.again"
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "law",
+     "ashes",
+     "j",
+     "by",
+     "crosses",
+     "rung"
     ],
-    "says": "^smoke: a second pull [0-9]+ dates after the first joins it, returned to the byte$"
-   }
-  },
-  {
-   "id": "s.tap",
-   "of": "smoke",
-   "does": "tap the rod and the ash lets go",
-   "needs": [
-    "s.world",
-    "s.ash"
-   ],
-   "by": [
-    "a10-a13"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/smoke.lean",
-    "laws": [
-     "taps"
-    ]
-   }
-  },
-  {
-   "id": "s.view",
-   "of": "smoke",
-   "does": "drag turns the view and two fingers move and scale it. the view is registers like any other",
-   "needs": [
-    "s.world"
-   ],
-   "by": [
-    "glean.rotor"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/smoke.lean",
-    "laws": [
-     "views"
-    ]
+    "says": "^smoke: ashes\\(j\\) is a law of the world, done by crosses on its rungs$"
    }
   },
   {
    "id": "s.hand",
    "of": "smoke",
-   "does": "a touch is laid in registers at its date, and what it began is undone when it has left the view",
+   "does": "a touch is read where it lands: on the button it pulls, on the rod it taps, anywhere else it moves the view. what it began is undone when it has left the view",
    "needs": [
     "s.world",
-    "s.pull",
-    "s.puff",
-    "s.tap",
-    "s.view"
+    "s.registers"
    ],
    "by": [
     "a14,a15,a22a",
@@ -688,40 +1211,261 @@
    ],
    "erases": "one touch record in, the same whatever it sets going",
    "gate": {
-    "seal": "law/smoke.lean",
-    "laws": [
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "law",
+     "touches",
+     "kind",
+     "x",
+     "y",
+     "by",
+     "boundary"
+    ],
+    "says": "^smoke: touches\\(kind, x, y\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "s.pull",
+   "of": "smoke",
+   "does": "a finger held on the button draws: the rod tips toward the eye, the ember brightens and the smoke is drawn back into the cavity behind the view",
+   "needs": [
+    "s.world",
+    "s.hand"
+   ],
+   "by": [
+    "a1-a5",
+    "a19,c8.1"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "law",
+     "pulls",
+     "x",
+     "y",
+     "by",
      "touches"
-    ]
+    ],
+    "says": "^smoke: pulls\\(x, y\\) is a law of the world, done by touches$"
+   }
+  },
+  {
+   "id": "s.puff",
+   "of": "smoke",
+   "does": "the finger lifted lets the puff out forward: a closed circulation set down at its date",
+   "needs": [
+    "s.world",
+    "s.hand"
+   ],
+   "by": [
+    "a1-a5",
+    "a14,a15,a22a"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "law",
+     "puffs",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^smoke: puffs\\(x, y\\) is a law of the world, done by touches$"
+   }
+  },
+  {
+   "id": "s.tap",
+   "of": "smoke",
+   "does": "a tap on the rod and the ash lets go, with the momentum the tap gave it",
+   "needs": [
+    "s.world",
+    "s.hand"
+   ],
+   "by": [
+    "a10-a13"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "law",
+     "taps",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^smoke: taps\\(x, y\\) is a law of the world, done by touches$"
+   }
+  },
+  {
+   "id": "s.view",
+   "of": "smoke",
+   "does": "a drag turns the view the way the finger goes, and two fingers move it and scale it. the view is registers like any other",
+   "needs": [
+    "s.world",
+    "s.hand"
+   ],
+   "by": [
+    "glean.rotor"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "law",
+     "views",
+     "kind",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^smoke: views\\(kind, x, y\\) is a law of the world, done by touches$"
+   }
+  },
+  {
+   "id": "s.parcel",
+   "of": "smoke",
+   "does": "a parcel of smoke is an address in the nest. where it is at a date is worked out from the turns, and it is kept nowhere",
+   "needs": [
+    "s.world"
+   ],
+   "by": [
+    "a0",
+    "glean.sight",
+    "glean.nest"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "fn",
+     "place"
+    ],
+    "says": "^smoke: place is a fn of the world: worked out, kept nowhere$"
+   }
+  },
+  {
+   "id": "s.rod",
+   "of": "smoke",
+   "does": "paper, tobacco and filter: every grain is an address on the rod, and what it is follows from where the ember has been",
+   "needs": [
+    "s.world"
+   ],
+   "by": [
+    "a23",
+    "a0"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "fn",
+     "grain"
+    ],
+    "says": "^smoke: grain is a fn of the world: worked out, kept nowhere$"
+   }
+  },
+  {
+   "id": "s.flake",
+   "of": "smoke",
+   "does": "a flake of ash is an address: where it has fallen to follows from when it let go, its weight, its momentum and the air it rubs on",
+   "needs": [
+    "s.world"
+   ],
+   "by": [
+    "a24",
+    "a0"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "fn",
+     "flake"
+    ],
+    "says": "^smoke: flake is a fn of the world: worked out, kept nowhere$"
+   }
+  },
+  {
+   "id": "s.button",
+   "of": "smoke",
+   "does": "the button is in the picture: drawn where the hand will find it, and lit while it is held",
+   "needs": [
+    "s.world"
+   ],
+   "by": [
+    "a0"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "fn",
+     "button"
+    ],
+    "says": "^smoke: button is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
    "id": "s.sight",
    "of": "smoke",
-   "does": "every pixel is an observer. it keeps what crosses its own ray, and that is moved. the rest of the world is not",
+   "does": "every pixel is an observer. it keeps what crosses its own ray: rod, ember, ash and every parcel of smoke on it, each a contact particle",
    "needs": [
     "s.world",
+    "s.registers",
     "s.parcel",
     "s.rod",
-    "s.ash",
-    "s.view"
+    "s.flake",
+    "s.button"
    ],
    "by": [
     "a0",
     "glean.sight",
     "a22b,a26"
    ],
-   "erases": "one band of pixels out",
+   "erases": "one pixel out, a band at a time",
    "gate": {
-    "seal": "law/smoke.lean",
-    "laws": [
-     "sees"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "law",
+     "sees",
+     "x",
+     "y",
+     "by",
+     "boundary"
+    ],
+    "says": "^smoke: sees\\(x, y\\) is a law of the world, an entry of the boundary$"
    }
   },
   {
    "id": "s.light",
    "of": "smoke",
-   "does": "light through smoke and off the ember: what a ray keeps settles to a colour in the lattice",
+   "does": "light through smoke and off the ember: what the ray kept settles to a colour",
    "needs": [
     "s.world",
     "s.sight"
@@ -730,40 +1474,60 @@
     "a20",
     "a22b,a26"
    ],
-   "erases": "one band of pixels out",
+   "erases": "one pixel out, a band at a time",
    "gate": {
-    "seal": "law/smoke.lean",
-    "laws": [
-     "lights"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "law",
+     "lights",
+     "x",
+     "y",
+     "under",
+     "by",
+     "boundary"
+    ],
+    "says": "^smoke: lights\\(x, y, under\\) is a law of the world, an entry of the boundary$"
    }
   },
   {
-   "id": "s.entropy",
+   "id": "s.still",
    "of": "smoke",
-   "does": "the entropy of the smoke, read off its registers by the estimator",
+   "does": "where no parcel, flake or ember has crossed a square since it was last seen, the square is not asked",
    "needs": [
     "s.world",
-    "s.parcel"
+    "s.sight"
    ],
    "by": [
-    "entropy"
+    "a0",
+    "glean.sight"
    ],
-   "erases": "0 bits",
+   "erases": "0 bits, and no band out",
    "gate": {
-    "seal": "law/smoke.lean",
-    "laws": [
-     "weighs"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "law",
+     "rests",
+     "x",
+     "y",
+     "span",
+     "since",
+     "by",
+     "boundary"
+    ],
+    "says": "^smoke: rests\\(x, y, span, since\\) is a law of the world, an entry of the boundary$"
    }
   },
   {
    "id": "s.line",
    "of": "smoke",
-   "does": "the top line: frames a second, bytes on silicon, contact points, and nothing else",
+   "does": "the top line: bytes on silicon and contact points. the page adds frames a second, and nothing else",
    "needs": [
     "s.world",
-    "s.sight"
+    "s.registers"
    ],
    "by": [
     "ledger"
@@ -772,11 +1536,94 @@
    "measures": "bytes and contact points",
    "gate": {
     "run": [
-     "make",
-     "-s",
-     "smoke.line"
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "law",
+     "tells",
+     "by",
+     "boundary"
     ],
-    "says": "^smoke: the line reads [0-9]+ kb and [0-9,]+ contact points$"
+    "says": "^smoke: tells\\(\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "s.entropy",
+   "of": "smoke",
+   "does": "the entropy of the smoke, read off its registers by the estimator",
+   "needs": [
+    "s.world",
+    "s.line"
+   ],
+   "by": [
+    "entropy"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "law",
+     "weighs",
+     "by",
+     "tells"
+    ],
+    "says": "^smoke: weighs\\(\\) is a law of the world, done by tells$"
+   }
+  },
+  {
+   "id": "s.laws",
+   "of": "smoke",
+   "does": "the laws of smoke are these 16 and no others, and each is an entry of the boundary or is done by one",
+   "needs": [
+    "s.lays",
+    "s.rungs",
+    "s.hand",
+    "s.sight",
+    "s.light",
+    "s.still",
+    "s.line",
+    "s.air",
+    "s.rise",
+    "s.ember",
+    "s.ash",
+    "s.pull",
+    "s.puff",
+    "s.tap",
+    "s.view",
+    "s.entropy"
+   ],
+   "by": [
+    "glean.returns",
+    "revertere"
+   ],
+   "erases": "0 bits",
+   "measures": "laws",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "smoke",
+     "laws",
+     "lays",
+     "crosses",
+     "touches",
+     "sees",
+     "lights",
+     "rests",
+     "tells",
+     "airs",
+     "rises",
+     "burns",
+     "ashes",
+     "pulls",
+     "puffs",
+     "taps",
+     "views",
+     "weighs"
+    ],
+    "says": "^smoke: 16 laws, each one designated, each an entry or done by one$"
    }
   },
   {
@@ -784,23 +1631,11 @@
    "of": "smoke",
    "does": "native/smoke.inc is, byte for byte, what the law prints today",
    "needs": [
-    "s.air",
-    "s.rungs",
+    "s.laws",
     "s.parcel",
-    "s.rise",
-    "s.ember",
     "s.rod",
-    "s.ash",
-    "s.pull",
-    "s.puff",
-    "s.again",
-    "s.tap",
-    "s.view",
-    "s.hand",
-    "s.sight",
-    "s.light",
-    "s.entropy",
-    "s.line"
+    "s.flake",
+    "s.button"
    ],
    "by": [
     "glean.returns"
@@ -833,12 +1668,14 @@
   {
    "id": "s.return",
    "of": "smoke",
-   "does": "out and back with no tape: the same laws taken back return every byte",
+   "does": "out and back with no tape: the same instructions read from their end return every byte, the root and every world kept",
    "needs": [
-    "s.alone"
+    "s.alone",
+    "o.root"
    ],
    "by": [
     "glean.returns",
+    "qbit.program",
     "a14,a15,a22a"
    ],
    "erases": "0 bits",
@@ -849,7 +1686,57 @@
      "-s",
      "smoke.return"
     ],
-    "says": "^smoke: [0-9]+ dates out and back, returned to the byte$"
+    "says": "^smoke: [0-9]+ dates and [0-9]+ touches out and back, returned to the byte$"
+   }
+  },
+  {
+   "id": "s.seen",
+   "of": "smoke",
+   "does": "looking moves nothing: a band out, a square asked whether it is still and the line told leave every byte of the world where it was",
+   "needs": [
+    "s.return",
+    "s.sight",
+    "s.light",
+    "s.still",
+    "s.line",
+    "o.band"
+   ],
+   "by": [
+    "a0",
+    "glean.sight"
+   ],
+   "erases": "one band of pixels out",
+   "measures": "bytes moved by looking",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "smoke.seen"
+    ],
+    "says": "^smoke: [0-9]+ bands out, [0-9]+ squares asked and the line told, 0 bytes of the world moved$"
+   }
+  },
+  {
+   "id": "s.ladder",
+   "of": "smoke",
+   "does": "dates crossed at once are the same dates walked one by one",
+   "needs": [
+    "s.return",
+    "s.rungs"
+   ],
+   "by": [
+    "glean.ladder",
+    "a21"
+   ],
+   "erases": "0 bits",
+   "measures": "crossings checked",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "smoke.ladder"
+    ],
+    "says": "^smoke: [0-9]+ crossings against [0-9]+ dates walked, 0 bytes differ$"
    }
   },
   {
@@ -899,7 +1786,7 @@
    "of": "smoke",
    "does": "date 10^18 and back, in the bytes it began with",
    "needs": [
-    "s.return"
+    "s.ladder"
    ],
    "by": [
     "a21",
@@ -946,7 +1833,8 @@
    "does": "a million touches in and back out, in the bytes it began with",
    "needs": [
     "s.return",
-    "s.hand"
+    "s.hand",
+    "o.touch"
    ],
    "by": [
     "a19,c8.1",
@@ -969,7 +1857,8 @@
    "does": "every pixel at its own rate: where nothing an observer keeps has changed, nothing is asked",
    "needs": [
     "s.return",
-    "o.light"
+    "s.still",
+    "o.still"
    ],
    "by": [
     "a0",
@@ -987,12 +1876,60 @@
    }
   },
   {
+   "id": "s.within",
+   "of": "smoke",
+   "does": "a parcel holds parcels: seen close, a wisp is a nest of smaller turns, and ash that has fallen is kept by the ground it lies on",
+   "needs": [
+    "s.return",
+    "o.within",
+    "o.when"
+   ],
+   "by": [
+    "glean.nest",
+    "qbit.program",
+    "softerspace"
+   ],
+   "erases": "one ask a world, the same at every depth",
+   "measures": "worlds deep",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "smoke.within"
+    ],
+    "says": "^smoke: a touch handed down [0-9]+ worlds and a ray looking down them, returned to the byte$"
+   }
+  },
+  {
+   "id": "s.again",
+   "of": "smoke",
+   "does": "a pull taken up again before the last puff has settled joins it. nothing drops to the bottom between",
+   "needs": [
+    "s.return",
+    "s.pull",
+    "s.puff"
+   ],
+   "by": [
+    "glean.returns"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "smoke.again"
+    ],
+    "says": "^smoke: a second pull [0-9]+ dates after the first joins it, returned to the byte$"
+   }
+  },
+  {
    "id": "s.lanes",
    "of": "smoke",
    "does": "any lane may take any band, and the picture is the same",
    "needs": [
     "s.return",
-    "o.light"
+    "o.band",
+    "o.lanes"
    ],
    "by": [
     "a24"
@@ -1035,7 +1972,8 @@
    "of": "smoke",
    "does": "the module takes nothing in, gives out the boundary alone and keeps its memory fixed",
    "needs": [
-    "s.digest"
+    "s.digest",
+    "o.sources"
    ],
    "by": [
     "a19,c8.1"
@@ -1063,8 +2001,7 @@
    "does": "document, lane and module: all of it within 200,000 bytes",
    "needs": [
     "s.module",
-    "o.shell",
-    "o.page"
+    "o.shell"
    ],
    "by": [
     "ledger"
@@ -1086,12 +2023,24 @@
    "does": "what is live is the module built here",
    "needs": [
     "s.true",
+    "s.seen",
     "s.fixed",
     "s.rest",
+    "s.within",
     "s.frame",
     "s.all",
-    "o.point",
-    "o.sites",
+    "s.again",
+    "o.page",
+    "o.window",
+    "o.kinds",
+    "o.tick",
+    "o.ask",
+    "o.silicon",
+    "o.line",
+    "o.blind",
+    "o.raw",
+    "o.bare",
+    "o.open",
     "o.edge",
     "o.url",
     "o.mesh",
@@ -1114,45 +2063,85 @@
   {
    "id": "b.world",
    "of": "beach",
-   "does": "the whole of beach is one closed world: its registers, its fns and its laws, and nothing glean did not print",
+   "does": "the whole of beach is one nested world: a cursor of scalars and pairs within 4,096 bytes, its fns and its laws, and nothing glean did not print",
    "needs": [
-    "l.speak"
+    "l.speak",
+    "l.designated"
    ],
    "by": [
+    "glean.cursor",
     "glean.returns",
     "qbit.state"
    ],
    "erases": "0 bits; every byte is a register's",
+   "measures": "bytes of cursor",
    "gate": {
-    "seal": "law/beach.lean"
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "world"
+    ],
+    "says": "^beach: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
    }
   },
   {
-   "id": "b.sea",
+   "id": "b.registers",
    "of": "beach",
-   "does": "the sea is a ring of modes, each a rotation at its own rate",
+   "does": "what the boundary reads is here under its own names: the two worlds within, the date, the view, the record that crosses and the pixel on its way out",
    "needs": [
     "b.world"
    ],
    "by": [
-    "a9,a16,a17",
-    "glean.rotor"
+    "glean.cursor",
+    "a19,c8.1"
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/beach.lean",
-    "laws": [
-     "swells"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "registers"
+    ],
+    "says": "^beach: the boundary reads child, t, wide, tall, fine, rec and lit, each as it is declared$"
+   }
+  },
+  {
+   "id": "b.lays",
+   "of": "beach",
+   "does": "the view is laid: how wide and how tall in device pixels, and how many of them make a css pixel",
+   "needs": [
+    "b.world",
+    "b.registers"
+   ],
+   "by": [
+    "a14,a15,a22a"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "law",
+     "lays",
+     "across",
+     "down",
+     "f",
+     "by",
+     "boundary"
+    ],
+    "says": "^beach: lays\\(across, down, f\\) is a law of the world, an entry of the boundary$"
    }
   },
   {
    "id": "b.rungs",
    "of": "beach",
-   "does": "any date of the sea is as many rungs away as it has ones",
+   "does": "any date of the sea, the tide and the sky is as many rungs away as it has ones",
    "needs": [
     "b.world",
-    "b.sea"
+    "b.registers"
    ],
    "by": [
     "a21",
@@ -1161,20 +2150,272 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/beach.lean",
-    "laws": [
-     "crosses"
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "law",
+     "crosses",
+     "n",
+     "by",
+     "boundary",
+     "rung"
     ],
-    "rungs": 1
+    "says": "^beach: crosses\\(n\\) is a law of the world, an entry of the boundary on its rungs$"
+   }
+  },
+  {
+   "id": "b.sea",
+   "of": "beach",
+   "does": "the sea is a ring of wave trains, each a rotation at its own rate",
+   "needs": [
+    "b.world",
+    "b.rungs"
+   ],
+   "by": [
+    "a9,a16,a17",
+    "glean.rotor"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "law",
+     "swells",
+     "j",
+     "by",
+     "crosses",
+     "rung"
+    ],
+    "says": "^beach: swells\\(j\\) is a law of the world, done by crosses on its rungs$"
+   }
+  },
+  {
+   "id": "b.tide",
+   "of": "beach",
+   "does": "the tide rises and falls on its own slow clock and sets where the waterline stands",
+   "needs": [
+    "b.world",
+    "b.rungs"
+   ],
+   "by": [
+    "a21",
+    "glean.rotor"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "law",
+     "tides",
+     "j",
+     "by",
+     "crosses",
+     "rung"
+    ],
+    "says": "^beach: tides\\(j\\) is a law of the world, done by crosses on its rungs$"
+   }
+  },
+  {
+   "id": "b.sky",
+   "of": "beach",
+   "does": "sun, sky and cloud turn on their own clocks",
+   "needs": [
+    "b.world",
+    "b.rungs"
+   ],
+   "by": [
+    "a1-a5",
+    "a21"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "law",
+     "skies",
+     "j",
+     "by",
+     "crosses",
+     "rung"
+    ],
+    "says": "^beach: skies\\(j\\) is a law of the world, done by crosses on its rungs$"
+   }
+  },
+  {
+   "id": "b.hand",
+   "of": "beach",
+   "does": "a touch is read where it lands: on the sea it draws and sends, moved through the sand it digs, held still over the sand it drips",
+   "needs": [
+    "b.world",
+    "b.registers"
+   ],
+   "by": [
+    "a14,a15,a22a",
+    "a19,c8.1"
+   ],
+   "erases": "one touch record in, the same whatever it sets going",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "law",
+     "touches",
+     "kind",
+     "x",
+     "y",
+     "by",
+     "boundary"
+    ],
+    "says": "^beach: touches\\(kind, x, y\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "b.draw",
+   "of": "beach",
+   "does": "a hand set on the sea draws it back",
+   "needs": [
+    "b.world",
+    "b.hand"
+   ],
+   "by": [
+    "a9,a16,a17"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "law",
+     "draws",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^beach: draws\\(x, y\\) is a law of the world, done by touches$"
+   }
+  },
+  {
+   "id": "b.send",
+   "of": "beach",
+   "does": "and lifted, lets it go as a wave",
+   "needs": [
+    "b.world",
+    "b.hand"
+   ],
+   "by": [
+    "a9,a16,a17",
+    "a14,a15,a22a"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "law",
+     "sends",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^beach: sends\\(x, y\\) is a law of the world, done by touches$"
+   }
+  },
+  {
+   "id": "b.dig",
+   "of": "beach",
+   "does": "a finger moved through the sand digs it and smooths it",
+   "needs": [
+    "b.world",
+    "b.hand"
+   ],
+   "by": [
+    "a24"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "law",
+     "digs",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^beach: digs\\(x, y\\) is a law of the world, done by touches$"
+   }
+  },
+  {
+   "id": "b.drip",
+   "of": "beach",
+   "does": "wet sand let fall from a hand held still lands as grains and stacks: the castle",
+   "needs": [
+    "b.world",
+    "b.hand"
+   ],
+   "by": [
+    "a24",
+    "a23"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "law",
+     "drips",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^beach: drips\\(x, y\\) is a law of the world, done by touches$"
+   }
+  },
+  {
+   "id": "b.swell",
+   "of": "beach",
+   "does": "the height of the sea at a place and a date: the trains, summed",
+   "needs": [
+    "b.world"
+   ],
+   "by": [
+    "a9,a16,a17",
+    "a22b,a26"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "fn",
+     "swell"
+    ],
+    "says": "^beach: swell is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
    "id": "b.break",
    "of": "beach",
-   "does": "a swell that outgrows its depth breaks. what overflows is carried into the sheet, exactly",
+   "does": "a swell that outgrows its depth breaks. where it has, and what overflows into the sheet, is worked out exactly",
    "needs": [
-    "b.world",
-    "b.sea"
+    "b.world"
    ],
    "by": [
     "a10-a13",
@@ -1182,19 +2423,22 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/beach.lean",
-    "laws": [
-     "breaks"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "fn",
+     "broke"
+    ],
+    "says": "^beach: broke is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
    "id": "b.sheet",
    "of": "beach",
-   "does": "the sheet runs up the sand with all of its friction and is undone out at sea while the next ones break",
+   "does": "the sheet runs up the sand with all of its friction and drains back out while the next ones break",
    "needs": [
-    "b.world",
-    "b.break"
+    "b.world"
    ],
    "by": [
     "a14,a15,a22a",
@@ -1202,19 +2446,22 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/beach.lean",
-    "laws": [
-     "runs"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "fn",
+     "sheet"
+    ],
+    "says": "^beach: sheet is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
    "id": "b.foam",
    "of": "beach",
-   "does": "foam is bubbles, each a contact particle born at the break and popped as a carry",
+   "does": "foam is bubbles, each a contact particle born at the break and popped at its own date",
    "needs": [
-    "b.world",
-    "b.break"
+    "b.world"
    ],
    "by": [
     "a10-a13",
@@ -1222,10 +2469,14 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/beach.lean",
-    "laws": [
-     "foams"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "fn",
+     "foam"
+    ],
+    "says": "^beach: foam is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
@@ -1242,10 +2493,14 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/beach.lean",
-    "fns": [
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "fn",
      "grain"
-    ]
+    ],
+    "says": "^beach: grain is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
@@ -1253,9 +2508,7 @@
    "of": "beach",
    "does": "water darkens the sand it has covered, and the sand drains at its own rate",
    "needs": [
-    "b.world",
-    "b.sheet",
-    "b.sand"
+    "b.world"
    ],
    "by": [
     "glean.rotor",
@@ -1263,19 +2516,22 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/beach.lean",
-    "laws": [
-     "wets"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "fn",
+     "wet"
+    ],
+    "says": "^beach: wet is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
-   "id": "b.drip",
+   "id": "b.heap",
    "of": "beach",
-   "does": "wet sand let fall from the hand lands as grains and stacks: the castle",
+   "does": "the height of the sand at a place: what was laid, what was dug and what was dripped, grain on grain",
    "needs": [
-    "b.world",
-    "b.sand"
+    "b.world"
    ],
    "by": [
     "a24",
@@ -1283,20 +2539,22 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/beach.lean",
-    "laws": [
-     "drips"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "fn",
+     "heap"
+    ],
+    "says": "^beach: heap is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
    "id": "b.wear",
    "of": "beach",
-   "does": "the sea wears what it reaches, trading digits with the heat",
+   "does": "the sea wears what it reaches: how much of a castle is gone follows from how often the sheet has come to it",
    "needs": [
-    "b.world",
-    "b.sheet",
-    "b.drip"
+    "b.world"
    ],
    "by": [
     "glean.returns",
@@ -1304,109 +2562,14 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/beach.lean",
-    "laws": [
-     "wears"
-    ]
-   }
-  },
-  {
-   "id": "b.sky",
-   "of": "beach",
-   "does": "sun, sky and cloud turn on their own clocks",
-   "needs": [
-    "b.world"
-   ],
-   "by": [
-    "a1-a5",
-    "a21"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/beach.lean",
-    "laws": [
-     "skies"
-    ]
-   }
-  },
-  {
-   "id": "b.draw",
-   "of": "beach",
-   "does": "a hand draws the sea back",
-   "needs": [
-    "b.world",
-    "b.sea"
-   ],
-   "by": [
-    "a9,a16,a17"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/beach.lean",
-    "laws": [
-     "draws"
-    ]
-   }
-  },
-  {
-   "id": "b.send",
-   "of": "beach",
-   "does": "and lets it go as a wave",
-   "needs": [
-    "b.world",
-    "b.draw"
-   ],
-   "by": [
-    "a9,a16,a17"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/beach.lean",
-    "laws": [
-     "sends"
-    ]
-   }
-  },
-  {
-   "id": "b.dig",
-   "of": "beach",
-   "does": "a finger digs the sand and smooths it",
-   "needs": [
-    "b.world",
-    "b.sand"
-   ],
-   "by": [
-    "a24"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/beach.lean",
-    "laws": [
-     "digs"
-    ]
-   }
-  },
-  {
-   "id": "b.hand",
-   "of": "beach",
-   "does": "a touch is laid in registers at its date, and what it began is undone when it has left the view",
-   "needs": [
-    "b.world",
-    "b.draw",
-    "b.send",
-    "b.dig",
-    "b.drip"
-   ],
-   "by": [
-    "a14,a15,a22a",
-    "a19,c8.1"
-   ],
-   "erases": "one touch record in, the same whatever it sets going",
-   "gate": {
-    "seal": "law/beach.lean",
-    "laws": [
-     "touches"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "fn",
+     "worn"
+    ],
+    "says": "^beach: worn is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
@@ -1415,25 +2578,35 @@
    "does": "every pixel is an observer: sea, sheet, foam, sand and castle are asked for where its ray meets them, and nowhere else",
    "needs": [
     "b.world",
-    "b.sea",
+    "b.registers",
+    "b.swell",
+    "b.break",
     "b.sheet",
     "b.foam",
     "b.sand",
     "b.wet",
-    "b.drip",
-    "b.sky"
+    "b.heap",
+    "b.wear"
    ],
    "by": [
     "a0",
     "glean.sight",
     "a22b,a26"
    ],
-   "erases": "one band of pixels out",
+   "erases": "one pixel out, a band at a time",
    "gate": {
-    "seal": "law/beach.lean",
-    "laws": [
-     "sees"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "law",
+     "sees",
+     "x",
+     "y",
+     "by",
+     "boundary"
+    ],
+    "says": "^beach: sees\\(x, y\\) is a law of the world, an entry of the boundary$"
    }
   },
   {
@@ -1448,21 +2621,60 @@
     "a20",
     "a22b,a26"
    ],
-   "erases": "one band of pixels out",
+   "erases": "one pixel out, a band at a time",
    "gate": {
-    "seal": "law/beach.lean",
-    "laws": [
-     "lights"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "law",
+     "lights",
+     "x",
+     "y",
+     "under",
+     "by",
+     "boundary"
+    ],
+    "says": "^beach: lights\\(x, y, under\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "b.still",
+   "of": "beach",
+   "does": "dry sand that nothing has reached since it was last seen is not asked",
+   "needs": [
+    "b.world",
+    "b.sight"
+   ],
+   "by": [
+    "a0",
+    "glean.sight"
+   ],
+   "erases": "0 bits, and no band out",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "law",
+     "rests",
+     "x",
+     "y",
+     "span",
+     "since",
+     "by",
+     "boundary"
+    ],
+    "says": "^beach: rests\\(x, y, span, since\\) is a law of the world, an entry of the boundary$"
    }
   },
   {
    "id": "b.line",
    "of": "beach",
-   "does": "the top line: frames a second, bytes on silicon, contact points, and nothing else",
+   "does": "the top line: bytes on silicon and contact points. the page adds frames a second, and nothing else",
    "needs": [
     "b.world",
-    "b.sight"
+    "b.registers"
    ],
    "by": [
     "ledger"
@@ -1471,11 +2683,65 @@
    "measures": "bytes and contact points",
    "gate": {
     "run": [
-     "make",
-     "-s",
-     "beach.line"
+     "python3",
+     "tools/world.py",
+     "beach",
+     "law",
+     "tells",
+     "by",
+     "boundary"
     ],
-    "says": "^beach: the line reads [0-9]+ kb and [0-9,]+ contact points$"
+    "says": "^beach: tells\\(\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "b.laws",
+   "of": "beach",
+   "does": "the laws of beach are these 14 and no others, and each is an entry of the boundary or is done by one",
+   "needs": [
+    "b.lays",
+    "b.rungs",
+    "b.hand",
+    "b.sight",
+    "b.light",
+    "b.still",
+    "b.line",
+    "b.sea",
+    "b.tide",
+    "b.sky",
+    "b.draw",
+    "b.send",
+    "b.dig",
+    "b.drip"
+   ],
+   "by": [
+    "glean.returns",
+    "revertere"
+   ],
+   "erases": "0 bits",
+   "measures": "laws",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "beach",
+     "laws",
+     "lays",
+     "crosses",
+     "touches",
+     "sees",
+     "lights",
+     "rests",
+     "tells",
+     "swells",
+     "tides",
+     "skies",
+     "draws",
+     "sends",
+     "digs",
+     "drips"
+    ],
+    "says": "^beach: 14 laws, each one designated, each an entry or done by one$"
    }
   },
   {
@@ -1483,23 +2749,15 @@
    "of": "beach",
    "does": "native/beach.inc is, byte for byte, what the law prints today",
    "needs": [
-    "b.sea",
-    "b.rungs",
+    "b.laws",
+    "b.swell",
     "b.break",
     "b.sheet",
     "b.foam",
     "b.sand",
     "b.wet",
-    "b.drip",
-    "b.wear",
-    "b.sky",
-    "b.draw",
-    "b.send",
-    "b.dig",
-    "b.hand",
-    "b.sight",
-    "b.light",
-    "b.line"
+    "b.heap",
+    "b.wear"
    ],
    "by": [
     "glean.returns"
@@ -1532,12 +2790,14 @@
   {
    "id": "b.return",
    "of": "beach",
-   "does": "out and back with no tape: the same laws taken back return every byte",
+   "does": "out and back with no tape: the same instructions read from their end return every byte, the root and every world kept",
    "needs": [
-    "b.alone"
+    "b.alone",
+    "o.root"
    ],
    "by": [
     "glean.returns",
+    "qbit.program",
     "a14,a15,a22a"
    ],
    "erases": "0 bits",
@@ -1548,7 +2808,57 @@
      "-s",
      "beach.return"
     ],
-    "says": "^beach: [0-9]+ dates out and back, returned to the byte$"
+    "says": "^beach: [0-9]+ dates and [0-9]+ touches out and back, returned to the byte$"
+   }
+  },
+  {
+   "id": "b.seen",
+   "of": "beach",
+   "does": "looking moves nothing: a band out, a square asked whether it is still and the line told leave every byte of the world where it was",
+   "needs": [
+    "b.return",
+    "b.sight",
+    "b.light",
+    "b.still",
+    "b.line",
+    "o.band"
+   ],
+   "by": [
+    "a0",
+    "glean.sight"
+   ],
+   "erases": "one band of pixels out",
+   "measures": "bytes moved by looking",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "beach.seen"
+    ],
+    "says": "^beach: [0-9]+ bands out, [0-9]+ squares asked and the line told, 0 bytes of the world moved$"
+   }
+  },
+  {
+   "id": "b.ladder",
+   "of": "beach",
+   "does": "dates crossed at once are the same dates walked one by one",
+   "needs": [
+    "b.return",
+    "b.rungs"
+   ],
+   "by": [
+    "glean.ladder",
+    "a21"
+   ],
+   "erases": "0 bits",
+   "measures": "crossings checked",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "beach.ladder"
+    ],
+    "says": "^beach: [0-9]+ crossings against [0-9]+ dates walked, 0 bytes differ$"
    }
   },
   {
@@ -1598,7 +2908,7 @@
    "of": "beach",
    "does": "date 10^18 and back, in the bytes it began with",
    "needs": [
-    "b.return"
+    "b.ladder"
    ],
    "by": [
     "a21",
@@ -1645,7 +2955,8 @@
    "does": "a million touches in and back out, in the bytes it began with",
    "needs": [
     "b.return",
-    "b.hand"
+    "b.hand",
+    "o.touch"
    ],
    "by": [
     "a19,c8.1",
@@ -1668,7 +2979,8 @@
    "does": "every pixel at its own rate: where nothing an observer keeps has changed, nothing is asked",
    "needs": [
     "b.return",
-    "o.light"
+    "b.still",
+    "o.still"
    ],
    "by": [
     "a0",
@@ -1686,12 +2998,38 @@
    }
   },
   {
+   "id": "b.within",
+   "of": "beach",
+   "does": "a patch of sand is a beach: it keeps what was dug and dripped on it, a patch never touched is kept nowhere, and seen close a grain is a stone with its own faces",
+   "needs": [
+    "b.return",
+    "o.within",
+    "o.when"
+   ],
+   "by": [
+    "glean.nest",
+    "qbit.program",
+    "softerspace"
+   ],
+   "erases": "one ask a world, the same at every depth",
+   "measures": "worlds deep",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "beach.within"
+    ],
+    "says": "^beach: a touch handed down [0-9]+ worlds and a ray looking down them, returned to the byte$"
+   }
+  },
+  {
    "id": "b.lanes",
    "of": "beach",
    "does": "any lane may take any band, and the picture is the same",
    "needs": [
     "b.return",
-    "o.light"
+    "o.band",
+    "o.lanes"
    ],
    "by": [
     "a24"
@@ -1734,7 +3072,8 @@
    "of": "beach",
    "does": "the module takes nothing in, gives out the boundary alone and keeps its memory fixed",
    "needs": [
-    "b.digest"
+    "b.digest",
+    "o.sources"
    ],
    "by": [
     "a19,c8.1"
@@ -1762,8 +3101,7 @@
    "does": "document, lane and module: all of it within 200,000 bytes",
    "needs": [
     "b.module",
-    "o.shell",
-    "o.page"
+    "o.shell"
    ],
    "by": [
     "ledger"
@@ -1785,12 +3123,23 @@
    "does": "what is live is the module built here",
    "needs": [
     "b.true",
+    "b.seen",
     "b.fixed",
     "b.rest",
+    "b.within",
     "b.frame",
     "b.all",
-    "o.point",
-    "o.sites",
+    "o.page",
+    "o.window",
+    "o.kinds",
+    "o.tick",
+    "o.ask",
+    "o.silicon",
+    "o.line",
+    "o.blind",
+    "o.raw",
+    "o.bare",
+    "o.open",
     "o.edge",
     "o.url",
     "o.mesh",
@@ -1813,23 +3162,277 @@
   {
    "id": "r.world",
    "of": "brot",
-   "does": "the whole of brot is one closed world: its registers, its fns and its laws, and nothing glean did not print",
+   "does": "the whole of brot is one nested world: a cursor of scalars and pairs within 4,096 bytes, its fns and its laws, and nothing glean did not print",
    "needs": [
-    "l.speak"
+    "l.speak",
+    "l.designated"
    ],
    "by": [
+    "glean.cursor",
     "glean.returns",
     "qbit.state"
    ],
    "erases": "0 bits; every byte is a register's",
+   "measures": "bytes of cursor",
    "gate": {
-    "seal": "law/brot.lean"
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "world"
+    ],
+    "says": "^brot: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
+   }
+  },
+  {
+   "id": "r.registers",
+   "of": "brot",
+   "does": "what the boundary reads is here under its own names: the two worlds within, the date, the view, the record that crosses and the pixel on its way out",
+   "needs": [
+    "r.world"
+   ],
+   "by": [
+    "glean.cursor",
+    "a19,c8.1"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "registers"
+    ],
+    "says": "^brot: the boundary reads child, t, wide, tall, fine, rec and lit, each as it is declared$"
+   }
+  },
+  {
+   "id": "r.lays",
+   "of": "brot",
+   "does": "the view is laid: how wide and how tall in device pixels, and how many of them make a css pixel",
+   "needs": [
+    "r.world",
+    "r.registers"
+   ],
+   "by": [
+    "a14,a15,a22a"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "law",
+     "lays",
+     "across",
+     "down",
+     "f",
+     "by",
+     "boundary"
+    ],
+    "says": "^brot: lays\\(across, down, f\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "r.rungs",
+   "of": "brot",
+   "does": "the dive and the colours are crossed on rungs: any depth is as near as any other, in or out",
+   "needs": [
+    "r.world",
+    "r.registers"
+   ],
+   "by": [
+    "a21",
+    "glean.ladder",
+    "glean.rotor"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "law",
+     "crosses",
+     "n",
+     "by",
+     "boundary",
+     "rung"
+    ],
+    "says": "^brot: crosses\\(n\\) is a law of the world, an entry of the boundary on its rungs$"
+   }
+  },
+  {
+   "id": "r.dive",
+   "of": "brot",
+   "does": "the zoom is a rotor on the scale: rung j carries the view 2^j dates deeper, or back out",
+   "needs": [
+    "r.world",
+    "r.rungs"
+   ],
+   "by": [
+    "a21",
+    "glean.rotor",
+    "softerspace"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "law",
+     "dives",
+     "j",
+     "by",
+     "crosses",
+     "rung"
+    ],
+    "says": "^brot: dives\\(j\\) is a law of the world, done by crosses on its rungs$"
+   }
+  },
+  {
+   "id": "r.tint",
+   "of": "brot",
+   "does": "colour turns with the count on its own clock",
+   "needs": [
+    "r.world",
+    "r.rungs"
+   ],
+   "by": [
+    "glean.rotor"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "law",
+     "tints",
+     "j",
+     "by",
+     "crosses",
+     "rung"
+    ],
+    "says": "^brot: tints\\(j\\) is a law of the world, done by crosses on its rungs$"
+   }
+  },
+  {
+   "id": "r.hand",
+   "of": "brot",
+   "does": "two fingers set the dive going and say toward where, a drag moves the plane, a tap falls toward the point tapped",
+   "needs": [
+    "r.world",
+    "r.registers"
+   ],
+   "by": [
+    "a14,a15,a22a",
+    "a19,c8.1"
+   ],
+   "erases": "one touch record in, the same whatever it sets going",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "law",
+     "touches",
+     "kind",
+     "x",
+     "y",
+     "by",
+     "boundary"
+    ],
+    "says": "^brot: touches\\(kind, x, y\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "r.pinch",
+   "of": "brot",
+   "does": "two fingers set how fast the dive goes and toward which point",
+   "needs": [
+    "r.world",
+    "r.hand"
+   ],
+   "by": [
+    "a14,a15,a22a"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "law",
+     "pinches",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^brot: pinches\\(x, y\\) is a law of the world, done by touches$"
+   }
+  },
+  {
+   "id": "r.drag",
+   "of": "brot",
+   "does": "a drag moves the plane under the finger",
+   "needs": [
+    "r.world",
+    "r.hand"
+   ],
+   "by": [
+    "a24"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "law",
+     "drags",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^brot: drags\\(x, y\\) is a law of the world, done by touches$"
+   }
+  },
+  {
+   "id": "r.fall",
+   "of": "brot",
+   "does": "a tap falls toward the point tapped",
+   "needs": [
+    "r.world",
+    "r.hand"
+   ],
+   "by": [
+    "a14,a15,a22a"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "law",
+     "falls",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^brot: falls\\(x, y\\) is a law of the world, done by touches$"
    }
   },
   {
    "id": "r.point",
    "of": "brot",
-   "does": "a pixel is a point of the plane written to any depth: each level of the nest is one more limb, with its own carry",
+   "does": "a pixel is a point of the plane written to any depth: each world of the nest is one more limb of it",
    "needs": [
     "r.world"
    ],
@@ -1840,185 +3443,135 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/brot.lean",
-    "laws": [
-     "lays"
-    ]
-   }
-  },
-  {
-   "id": "r.orbit",
-   "of": "brot",
-   "does": "the orbit is worked forward, its count is copied out, and the orbit is taken back. nothing of it is left",
-   "needs": [
-    "r.world",
-    "r.point"
-   ],
-   "by": [
-    "a14,a15,a22a"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/brot.lean",
-    "laws": [
-     "orbits"
-    ]
-   }
-  },
-  {
-   "id": "r.near",
-   "of": "brot",
-   "does": "one orbit is kept. every other pixel is a small difference from it, with a law of its own",
-   "needs": [
-    "r.world",
-    "r.orbit"
-   ],
-   "by": [
-    "a0",
-    "glean.sight"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/brot.lean",
-    "laws": [
-     "differs"
-    ]
-   }
-  },
-  {
-   "id": "r.rungs",
-   "of": "brot",
-   "does": "that law lifts, so long stretches of an orbit are crossed on rungs",
-   "needs": [
-    "r.world",
-    "r.near"
-   ],
-   "by": [
-    "a21",
-    "glean.ladder"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/brot.lean",
-    "laws": [
-     "crosses"
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "fn",
+     "point"
     ],
-    "rungs": 1
+    "says": "^brot: point is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
-   "id": "r.dive",
+   "id": "r.shade",
    "of": "brot",
-   "does": "zoom is a rotor on the scale: any depth is as near as any other, in or out",
+   "does": "what a count looks like: smooth from one count to the next",
    "needs": [
-    "r.world",
-    "r.point"
+    "r.world"
    ],
    "by": [
-    "a21",
-    "glean.rotor",
-    "softerspace"
+    "a0"
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/brot.lean",
-    "laws": [
-     "dives"
-    ]
-   }
-  },
-  {
-   "id": "r.tint",
-   "of": "brot",
-   "does": "colour turns with the count on its own clock",
-   "needs": [
-    "r.world",
-    "r.orbit"
-   ],
-   "by": [
-    "glean.rotor"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/brot.lean",
-    "laws": [
-     "tints"
-    ]
-   }
-  },
-  {
-   "id": "r.hand",
-   "of": "brot",
-   "does": "pinch to dive, drag to move, tap to fall toward a point. each is laid in registers at its date",
-   "needs": [
-    "r.world",
-    "r.dive"
-   ],
-   "by": [
-    "a14,a15,a22a",
-    "a19,c8.1"
-   ],
-   "erases": "one touch record in, the same whatever it sets going",
-   "gate": {
-    "seal": "law/brot.lean",
-    "laws": [
-     "touches"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "fn",
+     "shade"
+    ],
+    "says": "^brot: shade is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
    "id": "r.sight",
    "of": "brot",
-   "does": "every pixel is an observer and keeps its own difference: a pixel whose count is settled is not asked again",
+   "does": "every pixel is an observer and keeps its own difference. its count is worked out and its orbit is taken back",
    "needs": [
     "r.world",
-    "r.near",
-    "r.rungs",
-    "r.tint"
+    "r.registers",
+    "r.point",
+    "r.shade"
+   ],
+   "by": [
+    "a0",
+    "glean.sight",
+    "a22b,a26"
+   ],
+   "erases": "one pixel out, a band at a time",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "law",
+     "sees",
+     "x",
+     "y",
+     "by",
+     "boundary"
+    ],
+    "says": "^brot: sees\\(x, y\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "r.light",
+   "of": "brot",
+   "does": "the count settles to a colour, and a pixel that looks into a deeper limb takes its colour from there",
+   "needs": [
+    "r.world",
+    "r.sight"
+   ],
+   "by": [
+    "a20",
+    "a22b,a26"
+   ],
+   "erases": "one pixel out, a band at a time",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "law",
+     "lights",
+     "x",
+     "y",
+     "under",
+     "by",
+     "boundary"
+    ],
+    "says": "^brot: lights\\(x, y, under\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "r.still",
+   "of": "brot",
+   "does": "a pixel whose count is settled at this depth is not asked again",
+   "needs": [
+    "r.world",
+    "r.sight"
    ],
    "by": [
     "a0",
     "glean.sight"
    ],
-   "erases": "one band of pixels out",
-   "gate": {
-    "seal": "law/brot.lean",
-    "laws": [
-     "sees"
-    ]
-   }
-  },
-  {
-   "id": "r.deep",
-   "of": "brot",
-   "does": "a dive past 10^300 and back out to where it began",
-   "needs": [
-    "r.world",
-    "r.dive",
-    "r.sight"
-   ],
-   "by": [
-    "softerspace",
-    "glean.nest"
-   ],
-   "erases": "0 bits",
-   "measures": "the depth reached",
+   "erases": "0 bits, and no band out",
    "gate": {
     "run": [
-     "make",
-     "-s",
-     "brot.deep"
+     "python3",
+     "tools/world.py",
+     "brot",
+     "law",
+     "rests",
+     "x",
+     "y",
+     "span",
+     "since",
+     "by",
+     "boundary"
     ],
-    "says": "^brot: scale 10\\^-[0-9]+ and back in [0-9]+ bytes, returned to the byte$"
+    "says": "^brot: rests\\(x, y, span, since\\) is a law of the world, an entry of the boundary$"
    }
   },
   {
    "id": "r.line",
    "of": "brot",
-   "does": "the top line: frames a second, bytes on silicon, contact points, and nothing else",
+   "does": "the top line: bytes on silicon and contact points. the page adds frames a second, and nothing else",
    "needs": [
     "r.world",
-    "r.sight"
+    "r.registers"
    ],
    "by": [
     "ledger"
@@ -2027,11 +3580,120 @@
    "measures": "bytes and contact points",
    "gate": {
     "run": [
-     "make",
-     "-s",
-     "brot.line"
+     "python3",
+     "tools/world.py",
+     "brot",
+     "law",
+     "tells",
+     "by",
+     "boundary"
     ],
-    "says": "^brot: the line reads [0-9]+ kb and [0-9,]+ contact points$"
+    "says": "^brot: tells\\(\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "r.orbit",
+   "of": "brot",
+   "does": "the orbit is worked forward, its count is copied out, and the orbit is taken back. nothing of it is left",
+   "needs": [
+    "r.world",
+    "r.sight"
+   ],
+   "by": [
+    "a14,a15,a22a"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "law",
+     "orbits",
+     "x",
+     "y",
+     "by",
+     "sees"
+    ],
+    "says": "^brot: orbits\\(x, y\\) is a law of the world, done by sees$"
+   }
+  },
+  {
+   "id": "r.near",
+   "of": "brot",
+   "does": "one orbit is kept. every other pixel is a small difference from it, with a law of its own",
+   "needs": [
+    "r.world",
+    "r.sight"
+   ],
+   "by": [
+    "a0",
+    "glean.sight"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "law",
+     "differs",
+     "x",
+     "y",
+     "by",
+     "sees"
+    ],
+    "says": "^brot: differs\\(x, y\\) is a law of the world, done by sees$"
+   }
+  },
+  {
+   "id": "r.laws",
+   "of": "brot",
+   "does": "the laws of brot are these 14 and no others, and each is an entry of the boundary or is done by one",
+   "needs": [
+    "r.lays",
+    "r.rungs",
+    "r.hand",
+    "r.sight",
+    "r.light",
+    "r.still",
+    "r.line",
+    "r.dive",
+    "r.tint",
+    "r.pinch",
+    "r.drag",
+    "r.fall",
+    "r.orbit",
+    "r.near"
+   ],
+   "by": [
+    "glean.returns",
+    "revertere"
+   ],
+   "erases": "0 bits",
+   "measures": "laws",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "brot",
+     "laws",
+     "lays",
+     "crosses",
+     "touches",
+     "sees",
+     "lights",
+     "rests",
+     "tells",
+     "dives",
+     "tints",
+     "pinches",
+     "drags",
+     "falls",
+     "orbits",
+     "differs"
+    ],
+    "says": "^brot: 14 laws, each one designated, each an entry or done by one$"
    }
   },
   {
@@ -2039,16 +3701,9 @@
    "of": "brot",
    "does": "native/brot.inc is, byte for byte, what the law prints today",
    "needs": [
+    "r.laws",
     "r.point",
-    "r.orbit",
-    "r.near",
-    "r.rungs",
-    "r.dive",
-    "r.tint",
-    "r.hand",
-    "r.sight",
-    "r.deep",
-    "r.line"
+    "r.shade"
    ],
    "by": [
     "glean.returns"
@@ -2081,12 +3736,14 @@
   {
    "id": "r.return",
    "of": "brot",
-   "does": "out and back with no tape: the same laws taken back return every byte",
+   "does": "out and back with no tape: the same instructions read from their end return every byte, the root and every world kept",
    "needs": [
-    "r.alone"
+    "r.alone",
+    "o.root"
    ],
    "by": [
     "glean.returns",
+    "qbit.program",
     "a14,a15,a22a"
    ],
    "erases": "0 bits",
@@ -2097,7 +3754,57 @@
      "-s",
      "brot.return"
     ],
-    "says": "^brot: [0-9]+ dates out and back, returned to the byte$"
+    "says": "^brot: [0-9]+ dates and [0-9]+ touches out and back, returned to the byte$"
+   }
+  },
+  {
+   "id": "r.seen",
+   "of": "brot",
+   "does": "looking moves nothing: a band out, a square asked whether it is still and the line told leave every byte of the world where it was",
+   "needs": [
+    "r.return",
+    "r.sight",
+    "r.light",
+    "r.still",
+    "r.line",
+    "o.band"
+   ],
+   "by": [
+    "a0",
+    "glean.sight"
+   ],
+   "erases": "one band of pixels out",
+   "measures": "bytes moved by looking",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "brot.seen"
+    ],
+    "says": "^brot: [0-9]+ bands out, [0-9]+ squares asked and the line told, 0 bytes of the world moved$"
+   }
+  },
+  {
+   "id": "r.ladder",
+   "of": "brot",
+   "does": "dates crossed at once are the same dates walked one by one",
+   "needs": [
+    "r.return",
+    "r.rungs"
+   ],
+   "by": [
+    "glean.ladder",
+    "a21"
+   ],
+   "erases": "0 bits",
+   "measures": "crossings checked",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "brot.ladder"
+    ],
+    "says": "^brot: [0-9]+ crossings against [0-9]+ dates walked, 0 bytes differ$"
    }
   },
   {
@@ -2147,7 +3854,7 @@
    "of": "brot",
    "does": "date 10^18 and back, in the bytes it began with",
    "needs": [
-    "r.return"
+    "r.ladder"
    ],
    "by": [
     "a21",
@@ -2194,7 +3901,8 @@
    "does": "a million touches in and back out, in the bytes it began with",
    "needs": [
     "r.return",
-    "r.hand"
+    "r.hand",
+    "o.touch"
    ],
    "by": [
     "a19,c8.1",
@@ -2217,7 +3925,8 @@
    "does": "every pixel at its own rate: where nothing an observer keeps has changed, nothing is asked",
    "needs": [
     "r.return",
-    "o.light"
+    "r.still",
+    "o.still"
    ],
    "by": [
     "a0",
@@ -2235,12 +3944,61 @@
    }
   },
   {
+   "id": "r.within",
+   "of": "brot",
+   "does": "the plane is the nest: a world within holds the next limb of every point, with its own carry, so the dive has no floor",
+   "needs": [
+    "r.return",
+    "o.within",
+    "o.when"
+   ],
+   "by": [
+    "glean.nest",
+    "qbit.program",
+    "softerspace"
+   ],
+   "erases": "one ask a world, the same at every depth",
+   "measures": "worlds deep",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "brot.within"
+    ],
+    "says": "^brot: a touch handed down [0-9]+ worlds and a ray looking down them, returned to the byte$"
+   }
+  },
+  {
+   "id": "r.deep",
+   "of": "brot",
+   "does": "a dive past 10^300 and back out to where it began",
+   "needs": [
+    "r.return",
+    "r.dive",
+    "r.point"
+   ],
+   "by": [
+    "softerspace",
+    "glean.nest"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "brot.deep"
+    ],
+    "says": "^brot: scale 10\\^-[0-9]+ and back, [0-9]+ worlds deep, returned to the byte$"
+   }
+  },
+  {
    "id": "r.lanes",
    "of": "brot",
    "does": "any lane may take any band, and the picture is the same",
    "needs": [
     "r.return",
-    "o.light"
+    "o.band",
+    "o.lanes"
    ],
    "by": [
     "a24"
@@ -2283,7 +4041,8 @@
    "of": "brot",
    "does": "the module takes nothing in, gives out the boundary alone and keeps its memory fixed",
    "needs": [
-    "r.digest"
+    "r.digest",
+    "o.sources"
    ],
    "by": [
     "a19,c8.1"
@@ -2311,8 +4070,7 @@
    "does": "document, lane and module: all of it within 200,000 bytes",
    "needs": [
     "r.module",
-    "o.shell",
-    "o.page"
+    "o.shell"
    ],
    "by": [
     "ledger"
@@ -2334,12 +4092,24 @@
    "does": "what is live is the module built here",
    "needs": [
     "r.true",
+    "r.seen",
     "r.fixed",
     "r.rest",
+    "r.within",
     "r.frame",
     "r.all",
-    "o.point",
-    "o.sites",
+    "r.deep",
+    "o.page",
+    "o.window",
+    "o.kinds",
+    "o.tick",
+    "o.ask",
+    "o.silicon",
+    "o.line",
+    "o.blind",
+    "o.raw",
+    "o.bare",
+    "o.open",
     "o.edge",
     "o.url",
     "o.mesh",
@@ -2362,37 +4132,76 @@
   {
    "id": "f.world",
    "of": "fluid",
-   "does": "the whole of fluid is one closed world: its registers, its fns and its laws, and nothing glean did not print",
+   "does": "the whole of fluid is one nested world: a cursor of scalars and pairs within 4,096 bytes, its fns and its laws, and nothing glean did not print",
    "needs": [
-    "l.speak"
+    "l.speak",
+    "l.designated"
    ],
    "by": [
+    "glean.cursor",
     "glean.returns",
     "qbit.state"
    ],
    "erases": "0 bits; every byte is a register's",
+   "measures": "bytes of cursor",
    "gate": {
-    "seal": "law/fluid.lean"
+    "run": [
+     "python3",
+     "tools/world.py",
+     "fluid",
+     "world"
+    ],
+    "says": "^fluid: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
    }
   },
   {
-   "id": "f.flow",
+   "id": "f.registers",
    "of": "fluid",
-   "does": "the flow is a nest of closed circulations. it has no divergence by what it is, and no pressure is solved for",
+   "does": "what the boundary reads is here under its own names: the two worlds within, the date, the view, the record that crosses and the pixel on its way out",
    "needs": [
     "f.world"
    ],
    "by": [
-    "a1-a5",
-    "softerspace",
-    "glean.nest"
+    "glean.cursor",
+    "a19,c8.1"
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/fluid.lean",
-    "laws": [
-     "flows"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "fluid",
+     "registers"
+    ],
+    "says": "^fluid: the boundary reads child, t, wide, tall, fine, rec and lit, each as it is declared$"
+   }
+  },
+  {
+   "id": "f.lays",
+   "of": "fluid",
+   "does": "the view is laid: how wide and how tall in device pixels, and how many of them make a css pixel",
+   "needs": [
+    "f.world",
+    "f.registers"
+   ],
+   "by": [
+    "a14,a15,a22a"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "fluid",
+     "law",
+     "lays",
+     "across",
+     "down",
+     "f",
+     "by",
+     "boundary"
+    ],
+    "says": "^fluid: lays\\(across, down, f\\) is a law of the world, an entry of the boundary$"
    }
   },
   {
@@ -2401,7 +4210,7 @@
    "does": "any date of the flow is as many rungs away as it has ones",
    "needs": [
     "f.world",
-    "f.flow"
+    "f.registers"
    ],
    "by": [
     "a21",
@@ -2410,20 +4219,86 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/fluid.lean",
-    "laws": [
-     "crosses"
+    "run": [
+     "python3",
+     "tools/world.py",
+     "fluid",
+     "law",
+     "crosses",
+     "n",
+     "by",
+     "boundary",
+     "rung"
     ],
-    "rungs": 1
+    "says": "^fluid: crosses\\(n\\) is a law of the world, an entry of the boundary on its rungs$"
+   }
+  },
+  {
+   "id": "f.flow",
+   "of": "fluid",
+   "does": "the flow is a nest of closed circulations, each turning on its own clock. it has no divergence by what it is, and no pressure is solved for",
+   "needs": [
+    "f.world",
+    "f.rungs"
+   ],
+   "by": [
+    "a1-a5",
+    "softerspace",
+    "glean.nest",
+    "glean.rotor"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "fluid",
+     "law",
+     "flows",
+     "j",
+     "by",
+     "crosses",
+     "rung"
+    ],
+    "says": "^fluid: flows\\(j\\) is a law of the world, done by crosses on its rungs$"
+   }
+  },
+  {
+   "id": "f.hand",
+   "of": "fluid",
+   "does": "a stroke of the finger stirs, and a tap lets a drop of dye in",
+   "needs": [
+    "f.world",
+    "f.registers"
+   ],
+   "by": [
+    "a14,a15,a22a",
+    "a19,c8.1"
+   ],
+   "erases": "one touch record in, the same whatever it sets going",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "fluid",
+     "law",
+     "touches",
+     "kind",
+     "x",
+     "y",
+     "by",
+     "boundary"
+    ],
+    "says": "^fluid: touches\\(kind, x, y\\) is a law of the world, an entry of the boundary$"
    }
   },
   {
    "id": "f.stir",
    "of": "fluid",
-   "does": "a stroke of the finger sets a circulation down at its date",
+   "does": "a stroke sets a circulation down at its date: where, which way and how strong",
    "needs": [
     "f.world",
-    "f.flow"
+    "f.hand"
    ],
    "by": [
     "a1-a5",
@@ -2431,30 +4306,18 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/fluid.lean",
-    "laws": [
-     "stirs"
-    ]
-   }
-  },
-  {
-   "id": "f.dye",
-   "of": "fluid",
-   "does": "dye is an address carried by the turns: an observer asks where his point came from",
-   "needs": [
-    "f.world",
-    "f.flow"
-   ],
-   "by": [
-    "a0",
-    "glean.sight"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/fluid.lean",
-    "fns": [
-     "came"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "fluid",
+     "law",
+     "stirs",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^fluid: stirs\\(x, y\\) is a law of the world, done by touches$"
    }
   },
   {
@@ -2463,26 +4326,78 @@
    "does": "a tap lets a drop of dye in",
    "needs": [
     "f.world",
-    "f.dye"
+    "f.hand"
    ],
    "by": [
     "a14,a15,a22a"
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/fluid.lean",
-    "laws": [
-     "drops"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "fluid",
+     "law",
+     "drops",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^fluid: drops\\(x, y\\) is a law of the world, done by touches$"
+   }
+  },
+  {
+   "id": "f.dye",
+   "of": "fluid",
+   "does": "dye is an address carried by the turns: an observer asks where his point came from",
+   "needs": [
+    "f.world"
+   ],
+   "by": [
+    "a0",
+    "glean.sight"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "fluid",
+     "fn",
+     "came"
+    ],
+    "says": "^fluid: came is a fn of the world: worked out, kept nowhere$"
+   }
+  },
+  {
+   "id": "f.wall",
+   "of": "fluid",
+   "does": "the edge of the glass is each turn's mirror, so nothing crosses it",
+   "needs": [
+    "f.world"
+   ],
+   "by": [
+    "a1-a5"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "fluid",
+     "fn",
+     "mirror"
+    ],
+    "says": "^fluid: mirror is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
    "id": "f.thick",
    "of": "fluid",
-   "does": "viscosity slows every turn at its own rate, and the heat keeps the digits",
+   "does": "viscosity slows every turn at its own rate: how much of a turn has gone to heat follows from its age, and the heat keeps the digits",
    "needs": [
-    "f.world",
-    "f.flow"
+    "f.world"
    ],
    "by": [
     "a1-a5",
@@ -2490,50 +4405,14 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/fluid.lean",
-    "laws": [
-     "thickens"
-    ]
-   }
-  },
-  {
-   "id": "f.wall",
-   "of": "fluid",
-   "does": "the edge of the glass is each turn's mirror",
-   "needs": [
-    "f.world",
-    "f.flow"
-   ],
-   "by": [
-    "a1-a5"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/fluid.lean",
-    "fns": [
-     "mirror"
-    ]
-   }
-  },
-  {
-   "id": "f.hand",
-   "of": "fluid",
-   "does": "a touch is laid in registers at its date, and what it began is undone when it has left the view",
-   "needs": [
-    "f.world",
-    "f.stir",
-    "f.drop"
-   ],
-   "by": [
-    "a14,a15,a22a",
-    "a19,c8.1"
-   ],
-   "erases": "one touch record in, the same whatever it sets going",
-   "gate": {
-    "seal": "law/fluid.lean",
-    "laws": [
-     "touches"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "fluid",
+     "fn",
+     "spent"
+    ],
+    "says": "^fluid: spent is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
@@ -2542,48 +4421,98 @@
    "does": "every pixel is an observer: it asks where its own point of dye came from, and nothing else is moved",
    "needs": [
     "f.world",
+    "f.registers",
     "f.dye",
-    "f.wall"
+    "f.wall",
+    "f.thick"
    ],
    "by": [
     "a0",
     "glean.sight",
     "a22b,a26"
    ],
-   "erases": "one band of pixels out",
+   "erases": "one pixel out, a band at a time",
    "gate": {
-    "seal": "law/fluid.lean",
-    "laws": [
-     "sees"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "fluid",
+     "law",
+     "sees",
+     "x",
+     "y",
+     "by",
+     "boundary"
+    ],
+    "says": "^fluid: sees\\(x, y\\) is a law of the world, an entry of the boundary$"
    }
   },
   {
    "id": "f.light",
    "of": "fluid",
-   "does": "dye settles to colour in the lattice, thin where it has been stretched",
+   "does": "dye settles to colour, thin where it has been stretched",
    "needs": [
     "f.world",
     "f.sight"
    ],
    "by": [
-    "a20"
+    "a20",
+    "a22b,a26"
    ],
-   "erases": "one band of pixels out",
+   "erases": "one pixel out, a band at a time",
    "gate": {
-    "seal": "law/fluid.lean",
-    "laws": [
-     "lights"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "fluid",
+     "law",
+     "lights",
+     "x",
+     "y",
+     "under",
+     "by",
+     "boundary"
+    ],
+    "says": "^fluid: lights\\(x, y, under\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "f.still",
+   "of": "fluid",
+   "does": "where no turn reaches and no dye lies, the glass is not asked",
+   "needs": [
+    "f.world",
+    "f.sight"
+   ],
+   "by": [
+    "a0",
+    "glean.sight"
+   ],
+   "erases": "0 bits, and no band out",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "fluid",
+     "law",
+     "rests",
+     "x",
+     "y",
+     "span",
+     "since",
+     "by",
+     "boundary"
+    ],
+    "says": "^fluid: rests\\(x, y, span, since\\) is a law of the world, an entry of the boundary$"
    }
   },
   {
    "id": "f.line",
    "of": "fluid",
-   "does": "the top line: frames a second, bytes on silicon, contact points, and nothing else",
+   "does": "the top line: bytes on silicon and contact points. the page adds frames a second, and nothing else",
    "needs": [
     "f.world",
-    "f.sight"
+    "f.registers"
    ],
    "by": [
     "ledger"
@@ -2592,11 +4521,57 @@
    "measures": "bytes and contact points",
    "gate": {
     "run": [
-     "make",
-     "-s",
-     "fluid.line"
+     "python3",
+     "tools/world.py",
+     "fluid",
+     "law",
+     "tells",
+     "by",
+     "boundary"
     ],
-    "says": "^fluid: the line reads [0-9]+ kb and [0-9,]+ contact points$"
+    "says": "^fluid: tells\\(\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "f.laws",
+   "of": "fluid",
+   "does": "the laws of fluid are these 10 and no others, and each is an entry of the boundary or is done by one",
+   "needs": [
+    "f.lays",
+    "f.rungs",
+    "f.hand",
+    "f.sight",
+    "f.light",
+    "f.still",
+    "f.line",
+    "f.flow",
+    "f.stir",
+    "f.drop"
+   ],
+   "by": [
+    "glean.returns",
+    "revertere"
+   ],
+   "erases": "0 bits",
+   "measures": "laws",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "fluid",
+     "laws",
+     "lays",
+     "crosses",
+     "touches",
+     "sees",
+     "lights",
+     "rests",
+     "tells",
+     "flows",
+     "stirs",
+     "drops"
+    ],
+    "says": "^fluid: 10 laws, each one designated, each an entry or done by one$"
    }
   },
   {
@@ -2604,17 +4579,10 @@
    "of": "fluid",
    "does": "native/fluid.inc is, byte for byte, what the law prints today",
    "needs": [
-    "f.flow",
-    "f.rungs",
-    "f.stir",
+    "f.laws",
     "f.dye",
-    "f.drop",
-    "f.thick",
     "f.wall",
-    "f.hand",
-    "f.sight",
-    "f.light",
-    "f.line"
+    "f.thick"
    ],
    "by": [
     "glean.returns"
@@ -2647,12 +4615,14 @@
   {
    "id": "f.return",
    "of": "fluid",
-   "does": "out and back with no tape: the same laws taken back return every byte",
+   "does": "out and back with no tape: the same instructions read from their end return every byte, the root and every world kept",
    "needs": [
-    "f.alone"
+    "f.alone",
+    "o.root"
    ],
    "by": [
     "glean.returns",
+    "qbit.program",
     "a14,a15,a22a"
    ],
    "erases": "0 bits",
@@ -2663,7 +4633,57 @@
      "-s",
      "fluid.return"
     ],
-    "says": "^fluid: [0-9]+ dates out and back, returned to the byte$"
+    "says": "^fluid: [0-9]+ dates and [0-9]+ touches out and back, returned to the byte$"
+   }
+  },
+  {
+   "id": "f.seen",
+   "of": "fluid",
+   "does": "looking moves nothing: a band out, a square asked whether it is still and the line told leave every byte of the world where it was",
+   "needs": [
+    "f.return",
+    "f.sight",
+    "f.light",
+    "f.still",
+    "f.line",
+    "o.band"
+   ],
+   "by": [
+    "a0",
+    "glean.sight"
+   ],
+   "erases": "one band of pixels out",
+   "measures": "bytes moved by looking",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "fluid.seen"
+    ],
+    "says": "^fluid: [0-9]+ bands out, [0-9]+ squares asked and the line told, 0 bytes of the world moved$"
+   }
+  },
+  {
+   "id": "f.ladder",
+   "of": "fluid",
+   "does": "dates crossed at once are the same dates walked one by one",
+   "needs": [
+    "f.return",
+    "f.rungs"
+   ],
+   "by": [
+    "glean.ladder",
+    "a21"
+   ],
+   "erases": "0 bits",
+   "measures": "crossings checked",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "fluid.ladder"
+    ],
+    "says": "^fluid: [0-9]+ crossings against [0-9]+ dates walked, 0 bytes differ$"
    }
   },
   {
@@ -2713,7 +4733,7 @@
    "of": "fluid",
    "does": "date 10^18 and back, in the bytes it began with",
    "needs": [
-    "f.return"
+    "f.ladder"
    ],
    "by": [
     "a21",
@@ -2760,7 +4780,8 @@
    "does": "a million touches in and back out, in the bytes it began with",
    "needs": [
     "f.return",
-    "f.hand"
+    "f.hand",
+    "o.touch"
    ],
    "by": [
     "a19,c8.1",
@@ -2783,7 +4804,8 @@
    "does": "every pixel at its own rate: where nothing an observer keeps has changed, nothing is asked",
    "needs": [
     "f.return",
-    "o.light"
+    "f.still",
+    "o.still"
    ],
    "by": [
     "a0",
@@ -2801,12 +4823,38 @@
    }
   },
   {
+   "id": "f.within",
+   "of": "fluid",
+   "does": "a turn holds turns: a stroke made close is a small circulation carried by the large ones around it",
+   "needs": [
+    "f.return",
+    "o.within",
+    "o.when"
+   ],
+   "by": [
+    "glean.nest",
+    "qbit.program",
+    "softerspace"
+   ],
+   "erases": "one ask a world, the same at every depth",
+   "measures": "worlds deep",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "fluid.within"
+    ],
+    "says": "^fluid: a touch handed down [0-9]+ worlds and a ray looking down them, returned to the byte$"
+   }
+  },
+  {
    "id": "f.lanes",
    "of": "fluid",
    "does": "any lane may take any band, and the picture is the same",
    "needs": [
     "f.return",
-    "o.light"
+    "o.band",
+    "o.lanes"
    ],
    "by": [
     "a24"
@@ -2849,7 +4897,8 @@
    "of": "fluid",
    "does": "the module takes nothing in, gives out the boundary alone and keeps its memory fixed",
    "needs": [
-    "f.digest"
+    "f.digest",
+    "o.sources"
    ],
    "by": [
     "a19,c8.1"
@@ -2877,8 +4926,7 @@
    "does": "document, lane and module: all of it within 200,000 bytes",
    "needs": [
     "f.module",
-    "o.shell",
-    "o.page"
+    "o.shell"
    ],
    "by": [
     "ledger"
@@ -2900,12 +4948,23 @@
    "does": "what is live is the module built here",
    "needs": [
     "f.true",
+    "f.seen",
     "f.fixed",
     "f.rest",
+    "f.within",
     "f.frame",
     "f.all",
-    "o.point",
-    "o.sites",
+    "o.page",
+    "o.window",
+    "o.kinds",
+    "o.tick",
+    "o.ask",
+    "o.silicon",
+    "o.line",
+    "o.blind",
+    "o.raw",
+    "o.bare",
+    "o.open",
     "o.edge",
     "o.url",
     "o.mesh",
@@ -2928,36 +4987,76 @@
   {
    "id": "w.world",
    "of": "water",
-   "does": "the whole of water is one closed world: its registers, its fns and its laws, and nothing glean did not print",
+   "does": "the whole of water is one nested world: a cursor of scalars and pairs within 4,096 bytes, its fns and its laws, and nothing glean did not print",
    "needs": [
-    "l.speak"
+    "l.speak",
+    "l.designated"
    ],
    "by": [
+    "glean.cursor",
     "glean.returns",
     "qbit.state"
    ],
    "erases": "0 bits; every byte is a register's",
+   "measures": "bytes of cursor",
    "gate": {
-    "seal": "law/water.lean"
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "world"
+    ],
+    "says": "^water: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
    }
   },
   {
-   "id": "w.modes",
+   "id": "w.registers",
    "of": "water",
-   "does": "the surface is a ring of modes, each a rotation at its own rate",
+   "does": "what the boundary reads is here under its own names: the two worlds within, the date, the view, the record that crosses and the pixel on its way out",
    "needs": [
     "w.world"
    ],
    "by": [
-    "a9,a16,a17",
-    "glean.rotor"
+    "glean.cursor",
+    "a19,c8.1"
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/water.lean",
-    "laws": [
-     "ripples"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "registers"
+    ],
+    "says": "^water: the boundary reads child, t, wide, tall, fine, rec and lit, each as it is declared$"
+   }
+  },
+  {
+   "id": "w.lays",
+   "of": "water",
+   "does": "the view is laid: how wide and how tall in device pixels, and how many of them make a css pixel",
+   "needs": [
+    "w.world",
+    "w.registers"
+   ],
+   "by": [
+    "a14,a15,a22a"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "law",
+     "lays",
+     "across",
+     "down",
+     "f",
+     "by",
+     "boundary"
+    ],
+    "says": "^water: lays\\(across, down, f\\) is a law of the world, an entry of the boundary$"
    }
   },
   {
@@ -2966,7 +5065,7 @@
    "does": "any date of the surface is as many rungs away as it has ones",
    "needs": [
     "w.world",
-    "w.modes"
+    "w.registers"
    ],
    "by": [
     "a21",
@@ -2975,40 +5074,84 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/water.lean",
-    "laws": [
-     "crosses"
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "law",
+     "crosses",
+     "n",
+     "by",
+     "boundary",
+     "rung"
     ],
-    "rungs": 1
+    "says": "^water: crosses\\(n\\) is a law of the world, an entry of the boundary on its rungs$"
    }
   },
   {
-   "id": "w.read",
+   "id": "w.carrier",
    "of": "water",
-   "does": "the height under a pixel is a sum over two rings, read as 64 and 64 and never as 64 by 64",
+   "does": "every ring rides one carrier: a rotor, and rung j turns it 2^j dates",
    "needs": [
     "w.world",
-    "w.modes"
+    "w.rungs"
    ],
    "by": [
-    "a22b,a26",
-    "a9,a16,a17"
+    "a9,a16,a17",
+    "glean.rotor"
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/water.lean",
-    "fns": [
-     "height"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "law",
+     "ripples",
+     "j",
+     "by",
+     "crosses",
+     "rung"
+    ],
+    "says": "^water: ripples\\(j\\) is a law of the world, done by crosses on its rungs$"
    }
   },
   {
-   "id": "w.touch",
+   "id": "w.hand",
    "of": "water",
-   "does": "a touch gives its height to the modes at its date",
+   "does": "a finger set down dips, dragged it leaves a wake, and lifted where it landed it lets a drop fall",
    "needs": [
     "w.world",
-    "w.modes"
+    "w.registers"
+   ],
+   "by": [
+    "a14,a15,a22a",
+    "a19,c8.1"
+   ],
+   "erases": "one touch record in, the same whatever it sets going",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "law",
+     "touches",
+     "kind",
+     "x",
+     "y",
+     "by",
+     "boundary"
+    ],
+    "says": "^water: touches\\(kind, x, y\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "w.dip",
+   "of": "water",
+   "does": "a finger set down begins a ring at its date",
+   "needs": [
+    "w.world",
+    "w.hand"
    ],
    "by": [
     "a9,a16,a17",
@@ -3016,38 +5159,54 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/water.lean",
-    "laws": [
-     "dips"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "law",
+     "dips",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^water: dips\\(x, y\\) is a law of the world, done by touches$"
    }
   },
   {
    "id": "w.wake",
    "of": "water",
-   "does": "a dragged finger leaves a wake",
+   "does": "a finger dragged leaves a wake behind it",
    "needs": [
     "w.world",
-    "w.touch"
+    "w.hand"
    ],
    "by": [
     "a9,a16,a17"
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/water.lean",
-    "laws": [
-     "wakes"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "law",
+     "wakes",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^water: wakes\\(x, y\\) is a law of the world, done by touches$"
    }
   },
   {
    "id": "w.drop",
    "of": "water",
-   "does": "a drop falls, rings and rebounds",
+   "does": "a drop falls where the finger was lifted: it rings, and rebounds a moment later",
    "needs": [
     "w.world",
-    "w.modes"
+    "w.hand"
    ],
    "by": [
     "a10-a13",
@@ -3055,19 +5214,50 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/water.lean",
-    "laws": [
-     "drops"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "law",
+     "drops",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^water: drops\\(x, y\\) is a law of the world, done by touches$"
    }
   },
   {
-   "id": "w.damp",
+   "id": "w.read",
    "of": "water",
-   "does": "ripples die into heat, and the heat keeps the digits",
+   "does": "the height of the surface over a point: the rings passing it, summed on the carrier. where they meet they add and cancel",
    "needs": [
-    "w.world",
-    "w.modes"
+    "w.world"
+   ],
+   "by": [
+    "a22b,a26",
+    "a9,a16,a17",
+    "qbit.butterfly"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "fn",
+     "height"
+    ],
+    "says": "^water: height is a fn of the world: worked out, kept nowhere$"
+   }
+  },
+  {
+   "id": "w.fade",
+   "of": "water",
+   "does": "a ring thins as it spreads and dies into heat: what is left of it follows from how far it has gone",
+   "needs": [
+    "w.world"
    ],
    "by": [
     "glean.returns",
@@ -3075,10 +5265,14 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/water.lean",
-    "laws": [
-     "damps"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "fn",
+     "faded"
+    ],
+    "says": "^water: faded is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
@@ -3094,82 +5288,137 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/water.lean",
-    "fns": [
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "fn",
      "grain"
-    ]
+    ],
+    "says": "^water: grain is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
    "id": "w.bend",
    "of": "water",
-   "does": "light bends at the surface by its slope and gathers into caustics on the floor",
+   "does": "how far the floor is shifted under a slope of the surface",
    "needs": [
-    "w.world",
-    "w.read",
-    "w.floor"
+    "w.world"
    ],
    "by": [
     "a22b,a26"
    ],
-   "erases": "one band of pixels out",
+   "erases": "0 bits",
    "gate": {
-    "seal": "law/water.lean",
-    "laws": [
-     "bends"
-    ]
-   }
-  },
-  {
-   "id": "w.hand",
-   "of": "water",
-   "does": "a touch is laid in registers at its date, and what it began is undone when it has left the view",
-   "needs": [
-    "w.world",
-    "w.touch",
-    "w.wake",
-    "w.drop"
-   ],
-   "by": [
-    "a14,a15,a22a",
-    "a19,c8.1"
-   ],
-   "erases": "one touch record in, the same whatever it sets going",
-   "gate": {
-    "seal": "law/water.lean",
-    "laws": [
-     "touches"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "fn",
+     "bent"
+    ],
+    "says": "^water: bent is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
    "id": "w.sight",
    "of": "water",
-   "does": "every pixel is an observer: it reads the height and slope under it, and a still pixel is not asked",
+   "does": "every pixel is an observer: it reads the height and the slope of the surface over it and looks through to the floor",
    "needs": [
     "w.world",
+    "w.registers",
     "w.read",
+    "w.fade",
+    "w.floor",
     "w.bend"
+   ],
+   "by": [
+    "a0",
+    "glean.sight",
+    "a22b,a26"
+   ],
+   "erases": "one pixel out, a band at a time",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "law",
+     "sees",
+     "x",
+     "y",
+     "by",
+     "boundary"
+    ],
+    "says": "^water: sees\\(x, y\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "w.light",
+   "of": "water",
+   "does": "light bends at the surface by its slope, gathers into caustics on the floor and glints off the crests",
+   "needs": [
+    "w.world",
+    "w.sight"
+   ],
+   "by": [
+    "a20",
+    "a22b,a26"
+   ],
+   "erases": "one pixel out, a band at a time",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "law",
+     "lights",
+     "x",
+     "y",
+     "under",
+     "by",
+     "boundary"
+    ],
+    "says": "^water: lights\\(x, y, under\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "w.still",
+   "of": "water",
+   "does": "where no ring is passing, the surface is still and is not asked",
+   "needs": [
+    "w.world",
+    "w.sight"
    ],
    "by": [
     "a0",
     "glean.sight"
    ],
-   "erases": "one band of pixels out",
+   "erases": "0 bits, and no band out",
    "gate": {
-    "seal": "law/water.lean",
-    "laws": [
-     "sees"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "law",
+     "rests",
+     "x",
+     "y",
+     "span",
+     "since",
+     "by",
+     "boundary"
+    ],
+    "says": "^water: rests\\(x, y, span, since\\) is a law of the world, an entry of the boundary$"
    }
   },
   {
    "id": "w.line",
    "of": "water",
-   "does": "the top line: frames a second, bytes on silicon, contact points, and nothing else",
+   "does": "the top line: bytes on silicon and contact points. the page adds frames a second, and nothing else",
    "needs": [
     "w.world",
-    "w.sight"
+    "w.registers"
    ],
    "by": [
     "ledger"
@@ -3178,11 +5427,59 @@
    "measures": "bytes and contact points",
    "gate": {
     "run": [
-     "make",
-     "-s",
-     "water.line"
+     "python3",
+     "tools/world.py",
+     "water",
+     "law",
+     "tells",
+     "by",
+     "boundary"
     ],
-    "says": "^water: the line reads [0-9]+ kb and [0-9,]+ contact points$"
+    "says": "^water: tells\\(\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "w.laws",
+   "of": "water",
+   "does": "the laws of water are these 11 and no others, and each is an entry of the boundary or is done by one",
+   "needs": [
+    "w.lays",
+    "w.rungs",
+    "w.hand",
+    "w.sight",
+    "w.light",
+    "w.still",
+    "w.line",
+    "w.carrier",
+    "w.dip",
+    "w.wake",
+    "w.drop"
+   ],
+   "by": [
+    "glean.returns",
+    "revertere"
+   ],
+   "erases": "0 bits",
+   "measures": "laws",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "water",
+     "laws",
+     "lays",
+     "crosses",
+     "touches",
+     "sees",
+     "lights",
+     "rests",
+     "tells",
+     "ripples",
+     "dips",
+     "wakes",
+     "drops"
+    ],
+    "says": "^water: 11 laws, each one designated, each an entry or done by one$"
    }
   },
   {
@@ -3190,18 +5487,11 @@
    "of": "water",
    "does": "native/water.inc is, byte for byte, what the law prints today",
    "needs": [
-    "w.modes",
-    "w.rungs",
+    "w.laws",
     "w.read",
-    "w.touch",
-    "w.wake",
-    "w.drop",
-    "w.damp",
+    "w.fade",
     "w.floor",
-    "w.bend",
-    "w.hand",
-    "w.sight",
-    "w.line"
+    "w.bend"
    ],
    "by": [
     "glean.returns"
@@ -3234,12 +5524,14 @@
   {
    "id": "w.return",
    "of": "water",
-   "does": "out and back with no tape: the same laws taken back return every byte",
+   "does": "out and back with no tape: the same instructions read from their end return every byte, the root and every world kept",
    "needs": [
-    "w.alone"
+    "w.alone",
+    "o.root"
    ],
    "by": [
     "glean.returns",
+    "qbit.program",
     "a14,a15,a22a"
    ],
    "erases": "0 bits",
@@ -3250,7 +5542,57 @@
      "-s",
      "water.return"
     ],
-    "says": "^water: [0-9]+ dates out and back, returned to the byte$"
+    "says": "^water: [0-9]+ dates and [0-9]+ touches out and back, returned to the byte$"
+   }
+  },
+  {
+   "id": "w.seen",
+   "of": "water",
+   "does": "looking moves nothing: a band out, a square asked whether it is still and the line told leave every byte of the world where it was",
+   "needs": [
+    "w.return",
+    "w.sight",
+    "w.light",
+    "w.still",
+    "w.line",
+    "o.band"
+   ],
+   "by": [
+    "a0",
+    "glean.sight"
+   ],
+   "erases": "one band of pixels out",
+   "measures": "bytes moved by looking",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "water.seen"
+    ],
+    "says": "^water: [0-9]+ bands out, [0-9]+ squares asked and the line told, 0 bytes of the world moved$"
+   }
+  },
+  {
+   "id": "w.ladder",
+   "of": "water",
+   "does": "dates crossed at once are the same dates walked one by one",
+   "needs": [
+    "w.return",
+    "w.rungs"
+   ],
+   "by": [
+    "glean.ladder",
+    "a21"
+   ],
+   "erases": "0 bits",
+   "measures": "crossings checked",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "water.ladder"
+    ],
+    "says": "^water: [0-9]+ crossings against [0-9]+ dates walked, 0 bytes differ$"
    }
   },
   {
@@ -3300,7 +5642,7 @@
    "of": "water",
    "does": "date 10^18 and back, in the bytes it began with",
    "needs": [
-    "w.return"
+    "w.ladder"
    ],
    "by": [
     "a21",
@@ -3347,7 +5689,8 @@
    "does": "a million touches in and back out, in the bytes it began with",
    "needs": [
     "w.return",
-    "w.hand"
+    "w.hand",
+    "o.touch"
    ],
    "by": [
     "a19,c8.1",
@@ -3370,7 +5713,8 @@
    "does": "every pixel at its own rate: where nothing an observer keeps has changed, nothing is asked",
    "needs": [
     "w.return",
-    "o.light"
+    "w.still",
+    "o.still"
    ],
    "by": [
     "a0",
@@ -3388,12 +5732,38 @@
    }
   },
   {
+   "id": "w.within",
+   "of": "water",
+   "does": "under every tile is a pool. seen close, a touch goes to the pool within, and its rings show through the floor of the one above",
+   "needs": [
+    "w.return",
+    "o.within",
+    "o.when"
+   ],
+   "by": [
+    "glean.nest",
+    "qbit.program",
+    "softerspace"
+   ],
+   "erases": "one ask a world, the same at every depth",
+   "measures": "worlds deep",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "water.within"
+    ],
+    "says": "^water: a touch handed down [0-9]+ worlds and a ray looking down them, returned to the byte$"
+   }
+  },
+  {
    "id": "w.lanes",
    "of": "water",
    "does": "any lane may take any band, and the picture is the same",
    "needs": [
     "w.return",
-    "o.light"
+    "o.band",
+    "o.lanes"
    ],
    "by": [
     "a24"
@@ -3436,7 +5806,8 @@
    "of": "water",
    "does": "the module takes nothing in, gives out the boundary alone and keeps its memory fixed",
    "needs": [
-    "w.digest"
+    "w.digest",
+    "o.sources"
    ],
    "by": [
     "a19,c8.1"
@@ -3464,8 +5835,7 @@
    "does": "document, lane and module: all of it within 200,000 bytes",
    "needs": [
     "w.module",
-    "o.shell",
-    "o.page"
+    "o.shell"
    ],
    "by": [
     "ledger"
@@ -3487,12 +5857,23 @@
    "does": "what is live is the module built here",
    "needs": [
     "w.true",
+    "w.seen",
     "w.fixed",
     "w.rest",
+    "w.within",
     "w.frame",
     "w.all",
-    "o.point",
-    "o.sites",
+    "o.page",
+    "o.window",
+    "o.kinds",
+    "o.tick",
+    "o.ask",
+    "o.silicon",
+    "o.line",
+    "o.blind",
+    "o.raw",
+    "o.bare",
+    "o.open",
     "o.edge",
     "o.url",
     "o.mesh",
@@ -3515,22 +5896,301 @@
   {
    "id": "m.world",
    "of": "mountain",
-   "does": "the whole of mountain is one closed world: its registers, its fns and its laws, and nothing glean did not print",
+   "does": "the whole of mountain is one nested world: a cursor of scalars and pairs within 4,096 bytes, its fns and its laws, and nothing glean did not print",
    "needs": [
     "l.speak",
-    "s.live",
-    "b.live",
-    "r.live",
-    "f.live",
-    "w.live"
+    "l.designated"
    ],
    "by": [
+    "glean.cursor",
     "glean.returns",
     "qbit.state"
    ],
    "erases": "0 bits; every byte is a register's",
+   "measures": "bytes of cursor",
    "gate": {
-    "seal": "law/mountain.lean"
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "world"
+    ],
+    "says": "^mountain: a nested cursor of [0-9]+ bytes, closed, [0-9]+ registers of one or two places, nothing from outside$"
+   }
+  },
+  {
+   "id": "m.registers",
+   "of": "mountain",
+   "does": "what the boundary reads is here under its own names: the two worlds within, the date, the view, the record that crosses and the pixel on its way out",
+   "needs": [
+    "m.world"
+   ],
+   "by": [
+    "glean.cursor",
+    "a19,c8.1"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "registers"
+    ],
+    "says": "^mountain: the boundary reads child, t, wide, tall, fine, rec and lit, each as it is declared$"
+   }
+  },
+  {
+   "id": "m.lays",
+   "of": "mountain",
+   "does": "the view is laid: how wide and how tall in device pixels, and how many of them make a css pixel",
+   "needs": [
+    "m.world",
+    "m.registers"
+   ],
+   "by": [
+    "a14,a15,a22a"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "law",
+     "lays",
+     "across",
+     "down",
+     "f",
+     "by",
+     "boundary"
+    ],
+    "says": "^mountain: lays\\(across, down, f\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "m.rungs",
+   "of": "mountain",
+   "does": "the year and the day are rotors: any hour of any season is rungs away, forward or back",
+   "needs": [
+    "m.world",
+    "m.registers"
+   ],
+   "by": [
+    "a21",
+    "glean.ladder",
+    "glean.rotor"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "law",
+     "crosses",
+     "n",
+     "by",
+     "boundary",
+     "rung"
+    ],
+    "says": "^mountain: crosses\\(n\\) is a law of the world, an entry of the boundary on its rungs$"
+   }
+  },
+  {
+   "id": "m.year",
+   "of": "mountain",
+   "does": "the year turns on its clock",
+   "needs": [
+    "m.world",
+    "m.rungs"
+   ],
+   "by": [
+    "a21",
+    "glean.ladder",
+    "glean.rotor"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "law",
+     "years",
+     "j",
+     "by",
+     "crosses",
+     "rung"
+    ],
+    "says": "^mountain: years\\(j\\) is a law of the world, done by crosses on its rungs$"
+   }
+  },
+  {
+   "id": "m.day",
+   "of": "mountain",
+   "does": "and the day on another. sun and shadow follow the two",
+   "needs": [
+    "m.world",
+    "m.rungs"
+   ],
+   "by": [
+    "glean.rotor"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "law",
+     "days",
+     "j",
+     "by",
+     "crosses",
+     "rung"
+    ],
+    "says": "^mountain: days\\(j\\) is a law of the world, done by crosses on its rungs$"
+   }
+  },
+  {
+   "id": "m.wind",
+   "of": "mountain",
+   "does": "weather is a nest of circulations: the storm, the valley's own wind and the gust on the cornice, each with its clock",
+   "needs": [
+    "m.world",
+    "m.rungs"
+   ],
+   "by": [
+    "a1-a5",
+    "softerspace",
+    "glean.nest"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "law",
+     "blows",
+     "j",
+     "by",
+     "crosses",
+     "rung"
+    ],
+    "says": "^mountain: blows\\(j\\) is a law of the world, done by crosses on its rungs$"
+   }
+  },
+  {
+   "id": "m.hand",
+   "of": "mountain",
+   "does": "a drag turns the view, a drag across the sky turns the year, and a tap on a loaded slope lets it go",
+   "needs": [
+    "m.world",
+    "m.registers"
+   ],
+   "by": [
+    "a14,a15,a22a",
+    "a19,c8.1"
+   ],
+   "erases": "one touch record in, the same whatever it sets going",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "law",
+     "touches",
+     "kind",
+     "x",
+     "y",
+     "by",
+     "boundary"
+    ],
+    "says": "^mountain: touches\\(kind, x, y\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "m.turn",
+   "of": "mountain",
+   "does": "a drag turns the view the way the finger goes",
+   "needs": [
+    "m.world",
+    "m.hand"
+   ],
+   "by": [
+    "glean.rotor"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "law",
+     "turns",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^mountain: turns\\(x, y\\) is a law of the world, done by touches$"
+   }
+  },
+  {
+   "id": "m.season",
+   "of": "mountain",
+   "does": "a drag across the sky turns the year by hand",
+   "needs": [
+    "m.world",
+    "m.hand"
+   ],
+   "by": [
+    "a21",
+    "glean.rotor"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "law",
+     "seasons",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^mountain: seasons\\(x, y\\) is a law of the world, done by touches$"
+   }
+  },
+  {
+   "id": "m.load",
+   "of": "mountain",
+   "does": "a tap on a loaded slope lets it go: where, and at what date",
+   "needs": [
+    "m.world",
+    "m.hand"
+   ],
+   "by": [
+    "a10-a13"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "law",
+     "releases",
+     "x",
+     "y",
+     "by",
+     "touches"
+    ],
+    "says": "^mountain: releases\\(x, y\\) is a law of the world, done by touches$"
    }
   },
   {
@@ -3547,71 +6207,14 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/mountain.lean",
-    "fns": [
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "fn",
      "grain"
-    ]
-   }
-  },
-  {
-   "id": "m.year",
-   "of": "mountain",
-   "does": "the year is a rotor and the day another: any hour of any season is rungs away, forward or back",
-   "needs": [
-    "m.world"
-   ],
-   "by": [
-    "a21",
-    "glean.ladder",
-    "glean.rotor"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/mountain.lean",
-    "laws": [
-     "crosses"
     ],
-    "rungs": 1
-   }
-  },
-  {
-   "id": "m.sun",
-   "of": "mountain",
-   "does": "sun and shadow follow the two clocks",
-   "needs": [
-    "m.world",
-    "m.year"
-   ],
-   "by": [
-    "glean.rotor"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/mountain.lean",
-    "laws": [
-     "suns"
-    ]
-   }
-  },
-  {
-   "id": "m.wind",
-   "of": "mountain",
-   "does": "weather is a nest of circulations: the storm, the valley's own wind and the gust on the cornice, each with its clock",
-   "needs": [
-    "m.world",
-    "m.year"
-   ],
-   "by": [
-    "a1-a5",
-    "softerspace",
-    "glean.nest"
-   ],
-   "erases": "0 bits",
-   "gate": {
-    "seal": "law/mountain.lean",
-    "laws": [
-     "blows"
-    ]
+    "says": "^mountain: grain is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
@@ -3619,9 +6222,7 @@
    "of": "mountain",
    "does": "cloud forms where air is lifted past its dew, and is carried by the turns",
    "needs": [
-    "m.world",
-    "m.wind",
-    "m.rock"
+    "m.world"
    ],
    "by": [
     "a1-a5",
@@ -3629,10 +6230,14 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/mountain.lean",
-    "laws": [
-     "clouds"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "fn",
+     "cloud"
+    ],
+    "says": "^mountain: cloud is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
@@ -3640,8 +6245,7 @@
    "of": "mountain",
    "does": "snow and rain fall as parcels: addresses in the nest, kept nowhere",
    "needs": [
-    "m.world",
-    "m.cloud"
+    "m.world"
    ],
    "by": [
     "a0",
@@ -3649,20 +6253,22 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/mountain.lean",
-    "fns": [
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "fn",
      "flake"
-    ]
+    ],
+    "says": "^mountain: flake is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
    "id": "m.pack",
    "of": "mountain",
-   "does": "snow lies in layers, each with its date, its weight and its bond. settling and thaw are exact, with carries",
+   "does": "snow lies in layers, each with its date, its weight and its bond. what has fallen, settled and thawed by a date is worked out exactly, with carries",
    "needs": [
-    "m.world",
-    "m.fall",
-    "m.rock"
+    "m.world"
    ],
    "by": [
     "a24",
@@ -3670,10 +6276,14 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/mountain.lean",
-    "laws": [
-     "packs"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "fn",
+     "pack"
+    ],
+    "says": "^mountain: pack is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
@@ -3681,9 +6291,7 @@
    "of": "mountain",
    "does": "wind strips the windward side and loads the lee: cornices and slabs",
    "needs": [
-    "m.world",
-    "m.pack",
-    "m.wind"
+    "m.world"
    ],
    "by": [
     "a24",
@@ -3691,10 +6299,14 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/mountain.lean",
-    "laws": [
-     "drifts"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "fn",
+     "drift"
+    ],
+    "says": "^mountain: drift is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
@@ -3702,9 +6314,7 @@
    "of": "mountain",
    "does": "thaw runs off as a sheet, gathers in the stream and freezes again at night",
    "needs": [
-    "m.world",
-    "m.pack",
-    "m.sun"
+    "m.world"
    ],
    "by": [
     "a14,a15,a22a",
@@ -3712,30 +6322,36 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/mountain.lean",
-    "laws": [
-     "melts"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "fn",
+     "melt"
+    ],
+    "says": "^mountain: melt is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
-   "id": "m.load",
+   "id": "m.ripe",
    "of": "mountain",
-   "does": "a slope holds until its load passes its bond. the release is a carry",
+   "does": "a slope holds until its load passes its bond. whether it has is worked out, and the release is a carry",
    "needs": [
-    "m.world",
-    "m.pack",
-    "m.drift"
+    "m.world"
    ],
    "by": [
     "a10-a13"
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/mountain.lean",
-    "laws": [
-     "releases"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "fn",
+     "ripe"
+    ],
+    "says": "^mountain: ripe is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
@@ -3743,9 +6359,7 @@
    "of": "mountain",
    "does": "the avalanche runs as grains in full contact, takes up the pack in its path and stops as a deposit. friction trades digits with the heat",
    "needs": [
-    "m.world",
-    "m.load",
-    "m.rock"
+    "m.world"
    ],
    "by": [
     "glean.returns",
@@ -3753,10 +6367,14 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/mountain.lean",
-    "laws": [
-     "slides"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "fn",
+     "slide"
+    ],
+    "says": "^mountain: slide is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
@@ -3764,19 +6382,21 @@
    "of": "mountain",
    "does": "the powder cloud above it is a closed circulation",
    "needs": [
-    "m.world",
-    "m.slide",
-    "m.wind"
+    "m.world"
    ],
    "by": [
     "a1-a5"
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/mountain.lean",
-    "laws": [
-     "billows"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "fn",
+     "powder"
+    ],
+    "says": "^mountain: powder is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
@@ -3784,9 +6404,7 @@
    "of": "mountain",
    "does": "trees bend in the wind, shed their snow and break in the path",
    "needs": [
-    "m.world",
-    "m.wind",
-    "m.slide"
+    "m.world"
    ],
    "by": [
     "glean.rotor",
@@ -3794,84 +6412,53 @@
    ],
    "erases": "0 bits",
    "gate": {
-    "seal": "law/mountain.lean",
-    "laws": [
-     "sways"
-    ]
-   }
-  },
-  {
-   "id": "m.up",
-   "of": "mountain",
-   "does": "the slide runs back up the mountain to the last grain",
-   "needs": [
-    "m.world",
-    "m.slide",
-    "m.powder",
-    "m.trees"
-   ],
-   "by": [
-    "glean.returns",
-    "a14,a15,a22a"
-   ],
-   "erases": "0 bits",
-   "measures": "grains in the slide",
-   "gate": {
     "run": [
-     "make",
-     "-s",
-     "mountain.slide"
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "fn",
+     "tree"
     ],
-    "says": "^mountain: an avalanche of [0-9,]+ grains out and back, returned to the byte$"
-   }
-  },
-  {
-   "id": "m.hand",
-   "of": "mountain",
-   "does": "drag turns the view, a drag across the sky turns the year, and a tap on a loaded slope lets it go",
-   "needs": [
-    "m.world",
-    "m.year",
-    "m.load"
-   ],
-   "by": [
-    "a14,a15,a22a",
-    "a19,c8.1"
-   ],
-   "erases": "one touch record in, the same whatever it sets going",
-   "gate": {
-    "seal": "law/mountain.lean",
-    "laws": [
-     "touches"
-    ]
+    "says": "^mountain: tree is a fn of the world: worked out, kept nowhere$"
    }
   },
   {
    "id": "m.sight",
    "of": "mountain",
-   "does": "every pixel is an observer: rock, snow, cloud and the slide are asked for where its ray meets them, and nowhere else",
+   "does": "every pixel is an observer: rock, snow, cloud, tree and the slide are asked for where its ray meets them, and nowhere else",
    "needs": [
     "m.world",
+    "m.registers",
     "m.rock",
-    "m.pack",
     "m.cloud",
     "m.fall",
+    "m.pack",
+    "m.drift",
+    "m.melt",
+    "m.ripe",
     "m.slide",
     "m.powder",
-    "m.trees",
-    "m.melt"
+    "m.trees"
    ],
    "by": [
     "a0",
     "glean.sight",
     "a22b,a26"
    ],
-   "erases": "one band of pixels out",
+   "erases": "one pixel out, a band at a time",
    "gate": {
-    "seal": "law/mountain.lean",
-    "laws": [
-     "sees"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "law",
+     "sees",
+     "x",
+     "y",
+     "by",
+     "boundary"
+    ],
+    "says": "^mountain: sees\\(x, y\\) is a law of the world, an entry of the boundary$"
    }
   },
   {
@@ -3880,28 +6467,66 @@
    "does": "alpenglow, cloud shadow, blue in the shade of snow",
    "needs": [
     "m.world",
-    "m.sight",
-    "m.sun"
+    "m.sight"
    ],
    "by": [
     "a20",
     "a22b,a26"
    ],
-   "erases": "one band of pixels out",
+   "erases": "one pixel out, a band at a time",
    "gate": {
-    "seal": "law/mountain.lean",
-    "laws": [
-     "lights"
-    ]
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "law",
+     "lights",
+     "x",
+     "y",
+     "under",
+     "by",
+     "boundary"
+    ],
+    "says": "^mountain: lights\\(x, y, under\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "m.still",
+   "of": "mountain",
+   "does": "a slope where nothing falls, blows or slides is not asked",
+   "needs": [
+    "m.world",
+    "m.sight"
+   ],
+   "by": [
+    "a0",
+    "glean.sight"
+   ],
+   "erases": "0 bits, and no band out",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "law",
+     "rests",
+     "x",
+     "y",
+     "span",
+     "since",
+     "by",
+     "boundary"
+    ],
+    "says": "^mountain: rests\\(x, y, span, since\\) is a law of the world, an entry of the boundary$"
    }
   },
   {
    "id": "m.line",
    "of": "mountain",
-   "does": "the top line: frames a second, bytes on silicon, contact points, and nothing else",
+   "does": "the top line: bytes on silicon and contact points. the page adds frames a second, and nothing else",
    "needs": [
     "m.world",
-    "m.sight"
+    "m.registers"
    ],
    "by": [
     "ledger"
@@ -3910,11 +6535,63 @@
    "measures": "bytes and contact points",
    "gate": {
     "run": [
-     "make",
-     "-s",
-     "mountain.line"
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "law",
+     "tells",
+     "by",
+     "boundary"
     ],
-    "says": "^mountain: the line reads [0-9]+ kb and [0-9,]+ contact points$"
+    "says": "^mountain: tells\\(\\) is a law of the world, an entry of the boundary$"
+   }
+  },
+  {
+   "id": "m.laws",
+   "of": "mountain",
+   "does": "the laws of mountain are these 13 and no others, and each is an entry of the boundary or is done by one",
+   "needs": [
+    "m.lays",
+    "m.rungs",
+    "m.hand",
+    "m.sight",
+    "m.light",
+    "m.still",
+    "m.line",
+    "m.year",
+    "m.day",
+    "m.wind",
+    "m.turn",
+    "m.season",
+    "m.load"
+   ],
+   "by": [
+    "glean.returns",
+    "revertere"
+   ],
+   "erases": "0 bits",
+   "measures": "laws",
+   "gate": {
+    "run": [
+     "python3",
+     "tools/world.py",
+     "mountain",
+     "laws",
+     "lays",
+     "crosses",
+     "touches",
+     "sees",
+     "lights",
+     "rests",
+     "tells",
+     "years",
+     "days",
+     "blows",
+     "turns",
+     "seasons",
+     "releases"
+    ],
+    "says": "^mountain: 13 laws, each one designated, each an entry or done by one$"
    }
   },
   {
@@ -3922,24 +6599,17 @@
    "of": "mountain",
    "does": "native/mountain.inc is, byte for byte, what the law prints today",
    "needs": [
+    "m.laws",
     "m.rock",
-    "m.year",
-    "m.sun",
-    "m.wind",
     "m.cloud",
     "m.fall",
     "m.pack",
     "m.drift",
     "m.melt",
-    "m.load",
+    "m.ripe",
     "m.slide",
     "m.powder",
-    "m.trees",
-    "m.up",
-    "m.hand",
-    "m.sight",
-    "m.light",
-    "m.line"
+    "m.trees"
    ],
    "by": [
     "glean.returns"
@@ -3972,12 +6642,14 @@
   {
    "id": "m.return",
    "of": "mountain",
-   "does": "out and back with no tape: the same laws taken back return every byte",
+   "does": "out and back with no tape: the same instructions read from their end return every byte, the root and every world kept",
    "needs": [
-    "m.alone"
+    "m.alone",
+    "o.root"
    ],
    "by": [
     "glean.returns",
+    "qbit.program",
     "a14,a15,a22a"
    ],
    "erases": "0 bits",
@@ -3988,7 +6660,57 @@
      "-s",
      "mountain.return"
     ],
-    "says": "^mountain: [0-9]+ dates out and back, returned to the byte$"
+    "says": "^mountain: [0-9]+ dates and [0-9]+ touches out and back, returned to the byte$"
+   }
+  },
+  {
+   "id": "m.seen",
+   "of": "mountain",
+   "does": "looking moves nothing: a band out, a square asked whether it is still and the line told leave every byte of the world where it was",
+   "needs": [
+    "m.return",
+    "m.sight",
+    "m.light",
+    "m.still",
+    "m.line",
+    "o.band"
+   ],
+   "by": [
+    "a0",
+    "glean.sight"
+   ],
+   "erases": "one band of pixels out",
+   "measures": "bytes moved by looking",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "mountain.seen"
+    ],
+    "says": "^mountain: [0-9]+ bands out, [0-9]+ squares asked and the line told, 0 bytes of the world moved$"
+   }
+  },
+  {
+   "id": "m.ladder",
+   "of": "mountain",
+   "does": "dates crossed at once are the same dates walked one by one",
+   "needs": [
+    "m.return",
+    "m.rungs"
+   ],
+   "by": [
+    "glean.ladder",
+    "a21"
+   ],
+   "erases": "0 bits",
+   "measures": "crossings checked",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "mountain.ladder"
+    ],
+    "says": "^mountain: [0-9]+ crossings against [0-9]+ dates walked, 0 bytes differ$"
    }
   },
   {
@@ -4038,7 +6760,7 @@
    "of": "mountain",
    "does": "date 10^18 and back, in the bytes it began with",
    "needs": [
-    "m.return"
+    "m.ladder"
    ],
    "by": [
     "a21",
@@ -4085,7 +6807,8 @@
    "does": "a million touches in and back out, in the bytes it began with",
    "needs": [
     "m.return",
-    "m.hand"
+    "m.hand",
+    "o.touch"
    ],
    "by": [
     "a19,c8.1",
@@ -4108,7 +6831,8 @@
    "does": "every pixel at its own rate: where nothing an observer keeps has changed, nothing is asked",
    "needs": [
     "m.return",
-    "o.light"
+    "m.still",
+    "o.still"
    ],
    "by": [
     "a0",
@@ -4126,12 +6850,61 @@
    }
   },
   {
+   "id": "m.within",
+   "of": "mountain",
+   "does": "the range holds the pass, the pass its slopes, a slope its snow and the snow its crystals: each a world within, seen close",
+   "needs": [
+    "m.return",
+    "o.within",
+    "o.when"
+   ],
+   "by": [
+    "glean.nest",
+    "qbit.program",
+    "softerspace"
+   ],
+   "erases": "one ask a world, the same at every depth",
+   "measures": "worlds deep",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "mountain.within"
+    ],
+    "says": "^mountain: a touch handed down [0-9]+ worlds and a ray looking down them, returned to the byte$"
+   }
+  },
+  {
+   "id": "m.up",
+   "of": "mountain",
+   "does": "the slide runs back up the mountain to the last grain",
+   "needs": [
+    "m.return",
+    "m.load",
+    "m.slide"
+   ],
+   "by": [
+    "glean.returns",
+    "a14,a15,a22a"
+   ],
+   "erases": "0 bits",
+   "gate": {
+    "run": [
+     "make",
+     "-s",
+     "mountain.slide"
+    ],
+    "says": "^mountain: an avalanche of [0-9,]+ grains out and back, returned to the byte$"
+   }
+  },
+  {
    "id": "m.lanes",
    "of": "mountain",
    "does": "any lane may take any band, and the picture is the same",
    "needs": [
     "m.return",
-    "o.light"
+    "o.band",
+    "o.lanes"
    ],
    "by": [
     "a24"
@@ -4174,7 +6947,8 @@
    "of": "mountain",
    "does": "the module takes nothing in, gives out the boundary alone and keeps its memory fixed",
    "needs": [
-    "m.digest"
+    "m.digest",
+    "o.sources"
    ],
    "by": [
     "a19,c8.1"
@@ -4202,8 +6976,7 @@
    "does": "document, lane and module: all of it within 200,000 bytes",
    "needs": [
     "m.module",
-    "o.shell",
-    "o.page"
+    "o.shell"
    ],
    "by": [
     "ledger"
@@ -4225,12 +6998,24 @@
    "does": "what is live is the module built here",
    "needs": [
     "m.true",
+    "m.seen",
     "m.fixed",
     "m.rest",
+    "m.within",
     "m.frame",
     "m.all",
-    "o.point",
-    "o.sites",
+    "m.up",
+    "o.page",
+    "o.window",
+    "o.kinds",
+    "o.tick",
+    "o.ask",
+    "o.silicon",
+    "o.line",
+    "o.blind",
+    "o.raw",
+    "o.bare",
+    "o.open",
     "o.edge",
     "o.url",
     "o.mesh",
@@ -4253,7 +7038,7 @@
   {
    "id": "o.native",
    "of": "boundary",
-   "does": "native holds the shim and what glean printed, and not one file more",
+   "does": "native holds the engine and what glean printed, and not one file more",
    "needs": [
     "o.shim",
     "s.alone",
@@ -4284,10 +7069,9 @@
   {
    "id": "t.colony",
    "of": "sites",
-   "does": "colony.technology stands on the same boundary: softshell's tree, qbit's sites, one module",
+   "does": "colony.technology stands on the same boundary: the same page, the same engine, one module",
    "needs": [
     "o.shell",
-    "o.sites",
     "o.native",
     "s.live"
    ],
@@ -4296,7 +7080,6 @@
     "a20"
    ],
    "erases": "nothing",
-   "measures": "what the host serves",
    "gate": {
     "run": [
      "node",
@@ -4309,10 +7092,9 @@
   {
    "id": "t.aquarius",
    "of": "sites",
-   "does": "aquariuslab.org stands on the same boundary: softshell's tree, qbit's sites, one module",
+   "does": "aquariuslab.org stands on the same boundary: the same page, the same engine, one module",
    "needs": [
     "o.shell",
-    "o.sites",
     "o.native",
     "s.live"
    ],
@@ -4321,7 +7103,6 @@
     "a20"
    ],
    "erases": "nothing",
-   "measures": "what the host serves",
    "gate": {
     "run": [
      "node",

@@ -1,0 +1,19 @@
+glean 0.8.0 / Lean 4.35.0
+Lean (version 4.35.0, arm64-apple-darwin24.6.0, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)
+12 modules recompiled directly from published sources.
+All 11 requested axiom reports match the published Lean reports.
+'Thread.distinguish_set' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Thread.classical_record' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Thread.proper_record' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Thread.perfect_readout' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Thread.braid_inverse' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Thread.nondemolition' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Thread.reread' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Thread.Qbit.restore' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Abilitesophi.transfer_twice' depends on axioms: [propext]
+'Abilitesophi.transfer_parity' depends on axioms: [propext]
+'Abilitesophi.cylinder_mass' depends on axioms: [propext, Quot.sound]
+python3 verification/verify.py
+901 public reports checked. All eight plate paths verified.
+The 18 native qbit parity rows for nine register lengths match qbit-results.txt.
+The classical parity verification script matched verification/receipt.json at widths 1 through 10.

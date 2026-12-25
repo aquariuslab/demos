@@ -34,13 +34,16 @@ structure Fn where
 deriving Repr, Inhabited
 structure Place where
   name : String
-  regs : List (Reg × List String)                      -- with the sizes, where glean lays the memory out
+  regs : Layout                                          -- with the sizes, where glean lays the memory out
   tables : List Table
   looks : List Look
   fns : List Fn
   closed : Bool                                        -- all of it is written here: no table, no look, no place and no call that glean did not print
+  nested : Bool := false                                 -- closed cursor with a fixed boundary
 deriving Repr, Inhabited
 def Place.decl (p : Place) : Decl := p.regs.map (·.1)
+/-- a wire: it is nothing before it is borrowed and nothing after, so it is laid where it is borrowed and nowhere else -/
+def Place.lent (p : Place) : List String := (p.regs.filter fun (r, n) => n = [] && r.place == r.name ++ String.join (r.index.map (s!"[${·}]"))).map (·.1.name)
 def Place.look (p : Place) (f : String) : Look := (p.looks.find? (·.name == f)).getD ⟨f, [], f ++ "?", [], []⟩
 def St.with (p : Place) (f : String) (args : List Ex) (s : St) : St := .given f args (p.look f).reads (p.look f).makes s
 
@@ -51,6 +54,14 @@ def machine : String → Option (Ring × String)
 /-! ### in c -/
 
 def ops : List String := ["*", "/", "%", "+", "-", "<<", ">>", "<", "<=", ">", ">=", "==", "!=", "&", "^", "|", "&&", "||"]
+/-- for numbers with thirty-two bits after the point: their product, their quotient, a root, a logarithm, the long side of a corner and the root of a product, exact and printed here.
+for numbers the way a machine holds them, a single as its thirty-two bits with the sign carried up and a double as its sixty-four: a sum, a difference, a product, a quotient,
+what is left, which of two is more, a product and a sum made at once, a root, and each kind made from another. each is the one answer the standard names.
+for a whole number of sixty-four bits: a sum, a difference and a product carried around at the ends, and its bits moved up or down with nothing brought in -/
+def exact : List (String × Nat) := [("mulq", 2), ("divq", 2), ("sqrtq", 1), ("log2q", 1), ("hypq", 2), ("rootq", 2),
+  ("addf", 2), ("subf", 2), ("mulf", 2), ("divf", 2), ("remf", 2), ("cmpf", 2), ("fmaf", 3), ("addd", 2), ("subd", 2), ("muld", 2), ("divd", 2), ("remd", 2), ("cmpd", 2), ("fmad", 3),
+  ("sqrtd", 1), ("ftod", 1), ("dtof", 1), ("itof", 1), ("ltof", 1), ("itod", 1), ("ltod", 1), ("ftoi", 1), ("ftol", 1), ("dtoi", 1), ("dtol", 1),
+  ("addl", 2), ("subl", 2), ("mull", 2), ("shll", 2), ("shrl", 2)]
 /-- `$b` in a place is the b it is asked for -/
 def fill (f : String) (names vals : List String) : String :=
   ((names.zip vals).mergeSort (fun a b => a.1.length ≥ b.1.length)).foldl (fun s (n, v) => s.replace s!"${n}" v) f
@@ -60,6 +71,8 @@ def saying (p : Place) (f : String) (i : List String) : String :=
   | "-", [a] | "!", [a] | "~", [a] => s!"({f}{a})" | "?", [c, a, b] => s!"({c} ? {a} : {b})"
   | _, _ => match ops.contains f, i with
     | true, [a, b] => s!"({a} {f} {b})"
+    | false, _ => if exact.contains (f, i.length) && !p.fns.any (·.name == f) then s!"glean_{f}({", ".intercalate i})" else
+      match p.tables.find? (·.name == f) with | some t => fill t.place t.index i | none => s!"{f}({", ".intercalate i})"
     | _, _ => match p.tables.find? (·.name == f) with | some t => fill t.place t.index i | none => s!"{f}({", ".intercalate i})"
 mutual
 def Ex.c (p : Place) (n : Said) : Ex → String
@@ -111,7 +124,10 @@ def St.c (p : Place) (names : Said) (d : String) (k : Nat) : St → String
       let body := s.c p names (d ++ "    ") (k + 1)
       if sum == "" then s!"{d}\{\n{d}    {call}\n{body}{d}}\n"
       else s!"{d}\{\n{d}    {call}\n#ifdef GLEAN_TRUE\n{d}    const uint64_t saw{k} = {sum};\n#endif\n{body}#ifdef GLEAN_TRUE\n{d}    {call}\n{d}    glean_true(saw{k} == {sum});\n#endif\n{d}}\n"
-  | .lend a n s => let r := p.decl.reg a; s!"{d}\{\n{d}    {r.type} {a}[{n}] = \{ 0 };\n{s.c p names (d ++ "    ") k}{String.join ((List.range n).map fun j => s!"{d}    glean_true({a}[{j}] == 0);\n")}{d}}\n"
+  | .lend a n s => let r := p.decl.reg a
+      -- a strung borrowing gives back what it was lent as nothing by its form (`strung_nothing`), and its run is asked nothing
+      let asks := if s.strung p.decl a then "" else String.join ((List.range n).map fun j => s!"{d}    glean_true({a}[{j}] == 0);\n")
+      s!"{d}\{\n{d}    {r.type} {a}[{n}] = \{ 0 };\n{s.c p names (d ++ "    ") k}{asks}{d}}\n"
 /-- a step, out and back -/
 def St.print (s : St) (p : Place) (name args : String) : String :=
   s!"static void {name}({args}) \{\n{s.c p [] "    " 0}}\nstatic void {name}_back({args}) \{\n{s.back.c p [] "    " 0}}\n"
@@ -150,6 +166,91 @@ static inline __attribute__((unused)) int32_t glean_round(int32_t v, int32_t e, 
     return v;
 }
 static inline __attribute__((unused)) int64_t glean_rest(int64_t a, int64_t m) { const int64_t r = a % m; return r < 0 ? r + m : r; }
+/* numbers with thirty-two bits after the point. the product and the quotient are worked out on twice the width, so nothing is rounded but the last bit */
+static inline __attribute__((unused)) int64_t glean_mulq(int64_t a, int64_t b) { return (int64_t)(((__int128)a * b) >> 32); }
+static inline __attribute__((unused)) uint64_t glean_div128(uint64_t hi, uint64_t lo, uint64_t d) {
+#if defined(__x86_64__)
+    uint64_t q, r; __asm__(\"divq %4\" : \"=a\"(q), \"=d\"(r) : \"a\"(lo), \"d\"(hi), \"r\"(d) : \"cc\"); (void)r; return q;
+#else
+    return (uint64_t)((((unsigned __int128)hi << 64) | lo) / d);
+#endif
+}
+static inline __attribute__((unused)) int64_t glean_divq(int64_t a, int64_t b) {
+    const uint64_t ua = a < 0 ? 0 - (uint64_t)a : (uint64_t)a, ub = b < 0 ? 0 - (uint64_t)b : (uint64_t)b, most = UINT64_MAX >> 1;
+    if (b == 0) return 0;
+    uint64_t q = (ua >> 32) >= ub ? most : glean_div128(ua >> 32, ua << 32, ub);
+    if (q > most) q = most;
+    return (a < 0) != (b < 0) ? -(int64_t)q : (int64_t)q;
+}
+/* the largest number whose square is not more than n, for n under 2^126. the machine is asked for a first guess and no more:
+   the guess is brought home on whole numbers, so the answer is the same on every machine */
+static inline __attribute__((unused)) uint64_t glean_root128(unsigned __int128 n) {
+    const uint64_t hi = (uint64_t)(n >> 64);
+    int s = hi ? 64 - __builtin_clzll(hi) : 0;
+    if (n == 0) return 0;
+    s += s & 1;
+    uint64_t r = (uint64_t)__builtin_sqrt((double)(uint64_t)(n >> s)) << (s / 2);
+    if (r == 0) r = 1;
+    if (s && hi < r) r = (r + glean_div128(hi, (uint64_t)n, r)) / 2;
+    while ((unsigned __int128)r * r > n) r--;
+    while ((unsigned __int128)(r + 1) * (r + 1) <= n) r++;
+    return r;
+}
+static inline __attribute__((unused)) int64_t glean_sqrtq(int64_t a) { return a <= 0 ? 0 : (int64_t)glean_root128((unsigned __int128)(uint64_t)a << 32); }
+/* the long side of a corner, and the root of a product: both squares are kept whole on twice the width, so small numbers lose nothing */
+static inline __attribute__((unused)) int64_t glean_hypq(int64_t a, int64_t b) {
+    const uint64_t x = a < 0 ? 0 - (uint64_t)a : (uint64_t)a, y = b < 0 ? 0 - (uint64_t)b : (uint64_t)b;
+    if ((x | y) >> 62) return (int64_t)glean_root128((unsigned __int128)(x >> 1) * (x >> 1) + (unsigned __int128)(y >> 1) * (y >> 1)) * 2;
+    return (int64_t)glean_root128((unsigned __int128)x * x + (unsigned __int128)y * y);
+}
+static inline __attribute__((unused)) int64_t glean_rootq(int64_t a, int64_t b) {
+    if (a == 0 || b == 0 || (a < 0) != (b < 0)) return 0;
+    return (int64_t)glean_root128((unsigned __int128)(a < 0 ? 0 - (uint64_t)a : (uint64_t)a) * (b < 0 ? 0 - (uint64_t)b : (uint64_t)b));
+}
+static inline __attribute__((unused)) int64_t glean_log2q(int64_t a) {
+    if (a <= 0) return -(INT64_C(64) << 32);
+    const int e = 63 - __builtin_clzll((uint64_t)a);
+    int64_t r = (int64_t)(e - 32) * (INT64_C(1) << 32);
+    uint64_t m = e >= 32 ? (uint64_t)a >> (e - 32) : (uint64_t)a << (32 - e);
+    for (int i = 31; i >= 12; i--) { m = (uint64_t)(((unsigned __int128)m * m) >> 32); if (m >= (UINT64_C(2) << 32)) { m >>= 1; r |= INT64_C(1) << i; } }
+    return r;
+}
+/* numbers the way a machine holds them. a single is its thirty-two bits with the sign carried up, a double is its sixty-four, and what
+   is no number has one pattern. each word is the one answer the standard names, so any two machines say the same */
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#elif defined(__GNUC__)
+#pragma GCC optimize(\"fp-contract=off\")
+#endif
+static inline __attribute__((unused)) float glean_f(int64_t a) { union { uint32_t u; float f; } c; c.u = (uint32_t)a; return c.f; }
+static inline __attribute__((unused)) double glean_d(int64_t a) { union { uint64_t u; double f; } c; c.u = (uint64_t)a; return c.f; }
+static inline __attribute__((unused)) int64_t glean_fb(float f) { union { uint32_t u; float f; } c; c.f = f; return f != f ? INT64_C(0x7fc00000) : (int64_t)(int32_t)c.u; }
+static inline __attribute__((unused)) int64_t glean_db(double f) { union { uint64_t u; double f; } c; c.f = f; return f != f ? INT64_C(0x7ff8000000000000) : (int64_t)c.u; }
+#define GLEAN_FLOAT(n, T, get, e) static inline __attribute__((unused)) int64_t glean_##n(int64_t a, int64_t b) { const T x = get(a), y = get(b); return e; }
+GLEAN_FLOAT(addf, float, glean_f, glean_fb(x + y)) GLEAN_FLOAT(subf, float, glean_f, glean_fb(x - y)) GLEAN_FLOAT(mulf, float, glean_f, glean_fb(x * y)) GLEAN_FLOAT(divf, float, glean_f, glean_fb(x / y))
+GLEAN_FLOAT(remf, float, glean_f, glean_fb(__builtin_fmodf(x, y))) GLEAN_FLOAT(cmpf, float, glean_f, x < y ? -1 : x > y ? 1 : x == y ? 0 : 2)
+GLEAN_FLOAT(addd, double, glean_d, glean_db(x + y)) GLEAN_FLOAT(subd, double, glean_d, glean_db(x - y)) GLEAN_FLOAT(muld, double, glean_d, glean_db(x * y)) GLEAN_FLOAT(divd, double, glean_d, glean_db(x / y))
+GLEAN_FLOAT(remd, double, glean_d, glean_db(__builtin_fmod(x, y))) GLEAN_FLOAT(cmpd, double, glean_d, x < y ? -1 : x > y ? 1 : x == y ? 0 : 2)
+static inline __attribute__((unused)) int64_t glean_fmaf(int64_t a, int64_t b, int64_t c) { return glean_fb(__builtin_fmaf(glean_f(a), glean_f(b), glean_f(c))); }
+static inline __attribute__((unused)) int64_t glean_fmad(int64_t a, int64_t b, int64_t c) { return glean_db(__builtin_fma(glean_d(a), glean_d(b), glean_d(c))); }
+static inline __attribute__((unused)) int64_t glean_sqrtd(int64_t a) { return glean_db(__builtin_sqrt(glean_d(a))); }
+static inline __attribute__((unused)) int64_t glean_ftod(int64_t a) { return glean_db((double)glean_f(a)); }
+static inline __attribute__((unused)) int64_t glean_dtof(int64_t a) { return glean_fb((float)glean_d(a)); }
+static inline __attribute__((unused)) int64_t glean_itof(int64_t a) { return glean_fb((float)(int32_t)a); }
+static inline __attribute__((unused)) int64_t glean_ltof(int64_t a) { return glean_fb((float)a); }
+static inline __attribute__((unused)) int64_t glean_itod(int64_t a) { return glean_db((double)(int32_t)a); }
+static inline __attribute__((unused)) int64_t glean_ltod(int64_t a) { return glean_db((double)a); }
+/* a whole number from one with a fraction: toward nothing, held at both ends, and nothing for what is no number */
+static inline __attribute__((unused)) int64_t glean_ftoi(int64_t a) { const float x = glean_f(a); return x != x ? 0 : x >= 2147483648.0f ? INT32_MAX : x <= -2147483648.0f ? INT32_MIN : (int32_t)x; }
+static inline __attribute__((unused)) int64_t glean_ftol(int64_t a) { const float x = glean_f(a); return x != x ? 0 : x >= 9223372036854775808.0f ? INT64_MAX : x <= -9223372036854775808.0f ? INT64_MIN : (int64_t)x; }
+static inline __attribute__((unused)) int64_t glean_dtoi(int64_t a) { const double x = glean_d(a); return x != x ? 0 : x >= 2147483648.0 ? INT32_MAX : x <= -2147483648.0 ? INT32_MIN : (int32_t)x; }
+static inline __attribute__((unused)) int64_t glean_dtol(int64_t a) { const double x = glean_d(a); return x != x ? 0 : x >= 9223372036854775808.0 ? INT64_MAX : x <= -9223372036854775808.0 ? INT64_MIN : (int64_t)x; }
+/* a whole number of sixty-four bits, carried around at the ends: a sum, a difference, a product, and its bits moved up or down with nothing brought in */
+static inline __attribute__((unused)) int64_t glean_addl(int64_t a, int64_t b) { return (int64_t)((uint64_t)a + (uint64_t)b); }
+static inline __attribute__((unused)) int64_t glean_subl(int64_t a, int64_t b) { return (int64_t)((uint64_t)a - (uint64_t)b); }
+static inline __attribute__((unused)) int64_t glean_mull(int64_t a, int64_t b) { return (int64_t)((uint64_t)a * (uint64_t)b); }
+static inline __attribute__((unused)) int64_t glean_shll(int64_t a, int64_t s) { return (int64_t)((uint64_t)a << (s & 63)); }
+static inline __attribute__((unused)) int64_t glean_shrl(int64_t a, int64_t s) { return (int64_t)((uint64_t)a >> (s & 63)); }
 #define GLEAN_SWAP(T, a, b) do { const T s_ = (a); (a) = (b); (b) = s_; } while (0)
 /* a mod m and b mod n change places */
 #define GLEAN_TRADE(A, a, m, B, b, n) do { \\
@@ -217,33 +318,63 @@ def St.exs : St → List Ex
 def St.asked : St → List String
   | .given f _ _ _ s => f :: s.asked | .seq s t => s.asked ++ t.asked
   | .when _ s | .let _ _ s | .each _ _ _ s | .once _ _ _ _ s | .lend _ _ s => s.asked | _ => []
-def written (p : Place) (f : String) : Bool := ops.contains f || ["-", "!", "~", "?"].contains f || p.fns.any (·.name == f) || p.tables.any (·.name == f)
+def written (p : Place) (f : String) : Bool := ops.contains f || ["-", "!", "~", "?"].contains f || p.fns.any (·.name == f) || p.tables.any (·.name == f) || exact.any (·.1 == f)
 /-- how many times a step crosses a date on its rungs: one rung for every one the date is written with -/
 def St.rungs : St → Nat
   | .each _ j (.num 63) (.when (.seen "&" [.seen ">>" [_, .var k], .num 1]) s) => (if j == k then 1 else 0) + s.rungs
   | .seq s t => s.rungs + t.rungs
   | .when _ s | .let _ _ s | .each _ _ _ s | .once _ _ _ _ s | .given _ _ _ _ s | .lend _ _ s => s.rungs
   | _ => 0
+/-- the borrowings in a step: what is borrowed, and the step that has the use of it -/
+def St.lends : St → List (String × St)
+  | .lend a _ s => (a, s) :: s.lends | .seq s t => s.lends ++ t.lends
+  | .when _ s | .let _ _ s | .each _ _ _ s | .once _ _ _ _ s | .given _ _ _ _ s => s.lends | _ => []
 /-- what a step calls that glean did not print -/
 def Place.asks (p : Place) (s : St) : List String :=
   ((callss s.exs ++ callss (p.regs.filterMap fun (r, _) => r.clock.map (·.2)) ++ callss (p.fns.map (·.body))).filter (!written p ·)).eraseDups
 /-- why a world is not what it says it is -/
 def Place.wrong (p : Place) : Option String :=
-  match p.fns.find? (·.body.reads ≠ []) with
+  if p.nested && (!p.closed || !cursorFits p.regs) then
+    some s!"{p.name} needs a closed cursor of 1 to 4096 bytes with one or two places per register"
+  else match p.fns.find? (·.body.reads ≠ []) with
   | some f => some s!"{f.name} reads a register. a fn is worked out from numbers alone"
   | none =>
     if !p.closed then none
     else if !p.tables.isEmpty || !p.looks.isEmpty then some s!"{p.name} is closed: it has no tables and no looks. what a look found is a law, done and undone"
-    else match p.regs.find? (·.2 = []) with
-      | some (r, _) => some s!"{p.name} is closed: {r.name} is laid here, with how many of it there are"
+    else match p.regs.find? (fun (r, n) => n = [] && !p.lent.contains r.name) with
+      | some (r, _) => some s!"{p.name} is closed: {r.name} is laid here, with how many of it there are, or it is lent"
       | none => (((callss (p.fns.map (·.body))).filter (!written p ·)).head?).map fun f => s!"{p.name} is closed, and {f} is not written in glean. say it under fns"
+mutual
+/-- a wire asked for past the places that were borrowed -/
+def Ex.past (B : List (String × Nat)) : Ex → Option String
+  | .num _ | .var _ => none
+  | .at a i => (match B.lookup a, i with | some n, [.num k] => if k < 0 || k ≥ n then some s!"{a}[{k}] is past the {n} that were borrowed" else none | _, _ => none).orElse fun _ => pasts B i
+  | .seen _ i => pasts B i
+def pasts (B : List (String × Nat)) : List Ex → Option String | [] => none | e :: l => (e.past B).orElse fun _ => pasts B l
+end
+/-- the wires a step touches while they are not borrowed, and the wires it asks for past what was borrowed -/
+def St.loose (L : List String) (B : List (String × Nat)) : St → Option String
+  | .skip => none
+  | .act _ a i e => (bare (a :: readss i ++ e.reads)).orElse fun _ => pasts B (.at a i :: [e])
+  | .swap a i b j => (bare (a :: b :: readss i ++ readss j)).orElse fun _ => pasts B [.at a i, .at b j]
+  | .trade a i m b j n => (bare (a :: b :: readss i ++ readss j ++ m.reads ++ n.reads)).orElse fun _ => pasts B [.at a i, .at b j, m, n]
+  | .seq s t => (s.loose L B).orElse fun _ => t.loose L B
+  | .when c s => (bare c.reads).orElse fun _ => (c.past B).orElse fun _ => s.loose L B
+  | .let _ e s => (bare e.reads).orElse fun _ => (e.past B).orElse fun _ => s.loose L B
+  | .each _ _ n s => (bare n.reads).orElse fun _ => (n.past B).orElse fun _ => s.loose L B
+  | .once _ a i c s => (bare (a :: readss i ++ c.reads)).orElse fun _ => (pasts B (.at a i :: [c])).orElse fun _ => s.loose L B
+  | .given _ l _ _ s => (bare (readss l)).orElse fun _ => (pasts B l).orElse fun _ => s.loose L B
+  | .lend a n s => s.loose (L.filter (· != a)) ((a, n) :: B)
+where
+  bare (l : List String) : Option String := (l.find? L.contains).map fun a => s!"{a} is lent: it is nothing before and nothing after, and here it is used without being borrowed"
 /-- why a law is not of a closed world -/
 def Place.shut (p : Place) (s : St) (named : Bool) : Option String :=
   if !p.closed then none
+  else if p.nested && !s.lends.isEmpty then some s!"{p.name} is nested. use a scalar or child pair in its cursor for temporary work"
   else if !named then some s!"{p.name} is closed: a law of it names what it is given, as  law name(a, b) of {p.name}"
   else match s.asked.head? with
     | some f => some s!"{p.name} is closed, and {f} is a look. write what it finds as a law, do it and undo it"
-    | none => (p.asks s).head?.map fun f => s!"{p.name} is closed, and {f} is not written in glean. say it under fns"
+    | none => ((p.asks s).head?.map fun f => s!"{p.name} is closed, and {f} is not written in glean. say it under fns").orElse fun _ => s.loose p.lent []
 
 /-! ### how it is written -/
 
@@ -344,13 +475,13 @@ macro_rules
 
 syntax gsize := ident (" < " gex:51)?
 syntax gclock := &" struck" &" at " gex &" from " "-"? num
-syntax greg := atomic(ident noWs "[") gsize,* "]" " : " gty (&" is " str)? (gclock)?
+syntax greg := atomic(ident noWs "[") gsize,* "]" " : " gty (&" is " str)? (&" lent")? (gclock)?
 syntax gtable := atomic(ident noWs "(") ident,* ")" &" is " str (&" all " str)?
 syntax glook := atomic(ident noWs "(") ident,* ")" &" is " str (&" of " ident,+)? &" makes " ident,+
 syntax gfn := atomic(ident noWs "(") ident,* ")" " = " gex
 syntax ident : gty
 syntax "-"? num "..<" num (&" as " ident)? : gty
-syntax (docComment)? "world " ident (&" closed")? " where" &" registers" (ppLine colGt greg)* (&" fns" (ppLine colGt gfn)*)? (&" tables" (ppLine colGt gtable)*)? (&" looks" (ppLine colGt glook)*)? : command
+syntax (docComment)? "world " ident (&" closed")? (&" nested")? " where" &" registers" (ppLine colGt greg)* (&" fns" (ppLine colGt gfn)*)? (&" tables" (ppLine colGt gtable)*)? (&" looks" (ppLine colGt glook)*)? : command
 syntax (docComment)? "law " ident " of " ident str gst : command
 syntax (docComment)? "law " ident noWs "(" ident,* ")" " of " ident gst : command
 
@@ -358,16 +489,31 @@ instance : Lean.Quote Int where
   quote | .ofNat n => Lean.Syntax.mkCApp ``Int.ofNat #[Lean.quote n] | .negSucc n => Lean.Syntax.mkCApp ``Int.negSucc #[Lean.quote n]
 open Lean Elab Command Term Meta in
 elab_rules : command
-  | `($[$_:docComment]? world $w:ident $[closed%$cl]? where registers $[$rs:greg]* $[fns $[$fs:gfn]*]? $[tables $[$ts:gtable]*]? $[looks $[$ls:glook]*]?) => do
+  | `($[$_:docComment]? world $w:ident $[closed%$cl]? $[nested%$nw]? where registers $[$rs:greg]* $[fns $[$fs:gfn]*]? $[tables $[$ts:gtable]*]? $[looks $[$ls:glook]*]?) => do
     let str (x : Ident) : TSyntax `term := quote (toString x.getId)
+    if nw.isSome && cl.isSome then throwErrorAt w "nested already closes the world. write world name nested where"
     let mut regs : Array (TSyntax `term) := #[]
     for r in rs do
-      let `(greg| $a:ident[$is:gsize,*] : $ty:gty $[is $pl:str]? $[$ck:gclock]?) := r | throwErrorAt r "a register is written  name[places] : numbers"
+      let `(greg| $a:ident[$is:gsize,*] : $ty:gty $[is $pl:str]? $[lent%$ln]? $[$ck:gclock]?) := r | throwErrorAt r "a register is written  name[places] : numbers"
+      if nw.isSome then
+        if pl.isSome || ln.isSome then
+          throwErrorAt w s!"{a.getId} belongs to the nested cursor. declare it here as a scalar or child pair"
+        unless is.getElems.size == 1 do
+          throwErrorAt w s!"{a.getId} needs one index in a nested cursor"
+        unless (← match ty with
+          | `(gty| $_t:ident) => pure true
+          | _ => pure false) do
+          throwErrorAt w s!"{a.getId} needs a fixed machine type in a nested cursor"
       let mut names : Array (TSyntax `term) := #[]; let mut sizes : Array (TSyntax `term) := #[]; let mut plain := ""
       for i in is.getElems do
         let `(gsize| $x:ident $[< $n:gex]?) := i | throwErrorAt i "a place is a name, or a name and how many there are"
+        if nw.isSome then
+          let why := s!"{a.getId} needs the literal extent 1 or 2 in a nested cursor"
+          let some extent := n | throwErrorAt w why
+          let `(gex| $size:num) := extent | throwErrorAt w why
+          unless size.getNat == 1 || size.getNat == 2 do throwErrorAt w why
         names := names.push (str x); plain := plain ++ s!"[${x.getId}]"
-        if let some n := n then sizes := sizes.push (← `(Ex.c ⟨"", [], [], [], [], false⟩ [] (ex! $n)))
+        if let some n := n then sizes := sizes.push (← `(Ex.c ⟨"", [], [], [], [], false, false⟩ [] (ex! $n)))
       let (ring, type) ← match ty with
         | `(gty| $t:ident) => match machine (toString t.getId) with
           | some (g, c) => pure (← `(Ring.mk $(quote g.lo) $(quote g.m)), c)
@@ -383,8 +529,9 @@ elab_rules : command
           | `(gclock| struck at $e:gex from $[-%$neg]? $z:num) => let z : Int := if neg.isSome then - z.getNat else z.getNat; `(some ($(quote z), ex! $e))
           | _ => throwErrorAt c "a stamp is written  struck at CLOCK from NUMBER"
         | none => `(none)
-      let place : TSyntax `term := match pl with | some p => ⟨p.raw⟩ | none => quote (s!"w->{a.getId}" ++ plain)
-      let own : TSyntax `term ← if pl.isSome then `([]) else `([$sizes,*])
+      if ln.isSome && (pl.isSome || sizes.size > 0 || names.size != 1) then throwErrorAt w s!"{a.getId} is lent: it is written  name[k] : numbers lent  and is laid where it is borrowed"
+      let place : TSyntax `term := match pl with | some p => ⟨p.raw⟩ | none => quote ((if ln.isSome then s!"{a.getId}" else s!"w->{a.getId}") ++ plain)
+      let own : TSyntax `term ← if pl.isSome || ln.isSome then `([]) else `([$sizes,*])
       regs := regs.push (← `((Reg.mk $(str a) $ring [$names,*] $clock $(quote type) $place, $own)))
     let mut tabs : Array (TSyntax `term) := #[]
     for t in ts.getD #[] do
@@ -398,12 +545,15 @@ elab_rules : command
     for f in fs.getD #[] do
       let `(gfn| $a:ident($is:ident,*) = $e:gex) := f | throwErrorAt f "a fn is written  name(what it is given) = what it is worth"
       fns := fns.push (← `(Fn.mk $(str a) [$(is.getElems.map str),*] (ex! $e)))
-    elabCommand (← `(def $w : Place := ⟨$(str w), [$regs,*], [$tabs,*], [$looks,*], [$fns,*], $(quote cl.isSome)⟩))
+    elabCommand (← `(def $w : Place := ⟨$(str w), [$regs,*], [$tabs,*], [$looks,*], [$fns,*], $(quote (cl.isSome || nw.isSome)), $(quote nw.isSome)⟩))
     let ty := mkApp (mkConst ``Option [.zero]) (mkConst ``String)
     let why ← liftTermElabM do
       let e ← Term.elabTerm (← `(Place.wrong $w)) (some ty)
       unsafe evalExpr (Option String) ty (← instantiateMVars e)
     if let some m := why then throwErrorAt w m
+    if nw.isSome then
+      elabCommand (← `(theorem $(mkIdentFrom w (w.getId ++ `cursor_fits)) :
+        cursorFits (Place.regs $w) = true := by decide +kernel))
 
 /-- what `law` writes under a name: the step, and its c -/
 structure Law where
@@ -419,14 +569,24 @@ def jlist (l : List String) : String := "[" ++ ", ".intercalate l ++ "]"
 everything it takes from c that glean did not print. in a closed world that last list is empty, and it could not be otherwise -/
 def Place.seal (p : Place) (above : String) (laws : List Law) : String :=
   let regs := p.regs.map fun (r, n) => s!"\{\"name\": {jstr r.name}, \"type\": {jstr r.type}, \"from\": {r.ring.lo}, \"numbers\": {r.ring.m}, \"laid\": {jlist (n.map jstr)}}"
-  let foreign := (if above == "" then [] else [above]) ++ (p.regs.filter (·.2 = [])).map (·.1.place) ++ p.tables.map (·.place) ++ p.looks.map (·.call)
+  let foreign := (if above == "" then [] else [above]) ++ (p.regs.filter fun (r, n) => n = [] && !p.lent.contains r.name).map (·.1.place) ++ p.tables.map (·.place) ++ p.looks.map (·.call)
     ++ laws.filterMap (fun l => if l.named then none else some l.args) ++ ((laws.map fun l => p.asks l.step).flatten).eraseDups
-  let said := laws.map fun l => s!"\{\"name\": {jstr l.name}, \"given\": {jstr l.args}, \"rungs\": {l.step.rungs}, \"asks\": {jlist ((p.asks l.step).map jstr)}}"
-  s!"\{\"glean\": \"0.5.0\", \"world\": {jstr p.name}, \"closed\": {p.closed}, \"bytes\": {jstr p.bytes},\n \"registers\": {jlist regs},\n \"fns\": {jlist (p.fns.map (jstr ·.name))},\n \"laws\": {jlist said},\n \"foreign\": {jlist (foreign.map jstr)}}"
+  let said := laws.map fun l => s!"\{\"name\": {jstr l.name}, \"given\": {jstr l.args}, \"rungs\": {l.step.rungs}, \"borrows\": {l.step.lends.length}, \"strung\": {(l.step.lends.filter fun (a, s) => s.strung p.decl a && s.back.strung p.decl a).length}, \"asks\": {jlist ((p.asks l.step).map jstr)}}"
+  let layout := if p.nested then s!" \"nested\": true, \"cursor_bytes\": {cursorBytes p.regs}," else ""
+  s!"\{\"glean\": \"0.8.0\", \"world\": {jstr p.name}, \"closed\": {p.closed},{layout} \"bytes\": {jstr p.bytes},\n \"registers\": {jlist regs},\n \"lent\": {jlist (p.lent.map jstr)},\n \"fns\": {jlist (p.fns.map (jstr ·.name))},\n \"laws\": {jlist said},\n \"foreign\": {jlist (foreign.map jstr)}}"
 /-- a whole file of c: what stands above it, the memory, and the laws. asked for its seal, it says what it is instead -/
 def speak (above : String) (p : Place) (laws : List Law) : IO Unit := do
+  if p.nested then
+    if let some m := p.wrong then throw (IO.userError m)
+    unless above.isEmpty do throw (IO.userError s!"{p.name} is nested. keep the C preamble empty")
+    for l in laws do
+      unless l.place.nested && l.place.name == p.name do
+        throw (IO.userError s!"{l.name} must belong to the nested world {p.name}")
+      if let some m := p.shut l.step l.named then throw (IO.userError m)
   if (← IO.getEnv "GLEAN_SEAL").isSome then IO.println (p.seal above laws)
-  else IO.print (head ++ above ++ p.print ++ String.join (laws.map Law.print))
+  else
+    let bound := if p.nested then s!"_Static_assert(sizeof({p.name}) <= 4096, \"nested cursor exceeds 4096 bytes\");\n" else ""
+    IO.print (head ++ above ++ p.print ++ bound ++ String.join (laws.map Law.print))
 
 open Lean Elab Command Term Meta in
 /-- a law under its name: the step, why it is refused if it is, and otherwise its theorems and its c -/
@@ -446,6 +606,11 @@ def lawCmd (n w : Ident) (args : TSyntax `term) (named : Bool) (s : TSyntax `gst
   elabCommand (← `(theorem $(mkIdentFrom n (n.getId ++ `returns)) (L : Looks) (r : Names) (t : Tables) (v : World) (f : (Place.decl $w).fits v) (h : St.sound (Place.decl $w) L r t $n v) :
     St.run (Place.decl $w) L r t (St.back $n) (St.run (Place.decl $w) L r t $n v) = v := returns _ L $n $(mkIdentFrom n (n.getId ++ `loses_nothing)) r t v f h))
   elabCommand (← `(def $said : Law := ⟨$(quote (toString n.getId)), $w, $args, $n, $(quote named)⟩))
+/-- a part: a step under a name, done and undone inside laws. it is checked in every law that does it -/
+syntax (docComment)? "part " ident " of " ident gst : command
+open Lean Elab Command in
+elab_rules : command
+  | `($[$_:docComment]? part $n:ident of $w:ident $s:gst) => do elabCommand (← `(def $n : St := st! $w $s))
 open Lean Elab Command in
 elab_rules : command
   | `($[$_:docComment]? law $n:ident of $w:ident $args:str $s:gst) => lawCmd n w ⟨args.raw⟩ false s

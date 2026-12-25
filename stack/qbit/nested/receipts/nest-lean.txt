@@ -1,0 +1,15 @@
+Lean (version 4.35.0, arm64-apple-darwin24.6.0, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)
+'Nest.absent' depends on axioms: [propext]
+'Nest.split_fork' depends on axioms: [propext]
+'Nest.read_zero' depends on axioms: [propext]
+'Nest.absent_high' depends on axioms: [propext]
+'Nest.sharing' depends on axioms: [propext, Quot.sound]
+'Nest.applyX_zero' depends on axioms: [propext]
+'Nest.shared_step' depends on axioms: [propext]
+'Nest.read_X' depends on axioms: [propext]
+'Nest.coordinate_X' depends on axioms: [propext, Quot.sound]
+'Nest.toggle_twice' does not depend on any axioms
+'Nest.undo_X' depends on axioms: [propext, Quot.sound]
+'Nest.undo_word' depends on axioms: [propext, Quot.sound]
+'Nest.recover_reads' depends on axioms: [propext, Quot.sound]
+exit 0

@@ -1,7 +1,0 @@
-dist/
-*.wasm
-.DS_Store
-
-!public/fluid.wasm
-!public/liquidlight_core.wasm
-!public/softshell.wasm
